@@ -217,9 +217,9 @@ footer .d{color:var(--gold);margin:0 10px}
      • SUPABASE_KEY : المفتاح العام فقط (Publishable key يبدأ بـ sb_publishable_ ، أو anon public في المشاريع القديمة)
    ⚠️ لا تضع هنا أبداً المفتاح السري (Secret key أو service_role)، فهذا الملف يراه الجميع على GitHub.
    ===================================================================== */
-const SUPABASE_URL = 'https://ynjdyrsakyccimfhiowr.supabase.co';
-const SUPABASE_KEY = 'sb_publishable_fOKVsZBIFcg4O1YEe7UPVg_bOjcLc3k';
-  
+const SUPABASE_URL = 'https://YOUR-PROJECT.supabase.co';
+const SUPABASE_KEY = 'YOUR-PUBLISHABLE-KEY';
+
 (function(){
 'use strict';
 const BUCKET='exam-photos', TOKEN_KEY='exams.student.token', MAX_PHOTOS=15;
@@ -250,7 +250,7 @@ function setNow(v){const t=Date.parse(v);if(!isNaN(t))OFF=t-Date.now()}
 function errMsg(e){const m=(e&&(e.message||e.error_description||e.msg))||String(e||'خطأ');
   if(/Failed to fetch|NetworkError|Load failed|network/i.test(m))return 'تعذّر الاتصال بالخادم. تحقق من الإنترنت ثم حاول مجدداً.';
   if(/duplicate key|23505|ex_students_number_uq/.test(m))return 'رقم الطالب مستخدم لطالب آخر';
-  if(/Invalid login credentials/i.test(m))return 'البريد أو كلمة السر غير صحيحة';
+  if(/Invalid login credentials/i.test(m))return 'اسم الدخول أو كلمة السر غير صحيحة';
   if(/row-level security|violates/i.test(m))return 'العملية غير مسموحة (ربما انتهت مهلة رفع الصور)';
   return m}
 function toast(msg,type){const t=document.createElement('div');t.className='toast'+(type==='err'?' err':'');t.textContent=msg;$('#toasts').appendChild(t);setTimeout(()=>t.remove(),type==='err'?6500:3500)}
@@ -305,8 +305,9 @@ function realApi(){
     listFolder:async folder=>{const {data,error}=await sb.storage.from(BUCKET).list(folder,{limit:1000});if(error)throw fail(error);return (data||[]).filter(o=>o.name&&o.id!==null).map(o=>folder+'/'+o.name)},
     /* المشرف */
     adminSession:async()=>{const {data}=await sb.auth.getSession();return data&&data.session?{email:data.session.user.email}:null},
-    adminLogin:async(email,pw)=>{const {error}=await sb.auth.signInWithPassword({email,password:pw});if(error)throw fail(error);
-      const me=await rpc('ex_admin_me');if(!me||!me.admin){await sb.auth.signOut();throw new Error('هذا الحساب ليس مشرفاً على المنصة. شغّل في Supabase السطر: select public.ex_add_admin(\''+email+'\');')}return me},
+    adminLogin:async(login,pw)=>{const email=login.includes('@')?login:login.toLowerCase()+'@exams.local';
+      const {error}=await sb.auth.signInWithPassword({email,password:pw});if(error)throw fail(error);
+      const me=await rpc('ex_admin_me');if(!me||(!me.admin&&!me.trainer)){await sb.auth.signOut();throw new Error(login.includes('@')?'هذا الحساب ليس مشرفاً ولا مدرباً فعّالاً على المنصة. للمشرف شغّل في Supabase السطر: select public.ex_add_admin(\''+email+'\');':'هذا الحساب موقوف أو ليس مدرباً على المنصة.')}return me},
     adminLogout:()=>sb.auth.signOut(),
     adminMe:()=>rpc('ex_admin_me'),
     changePassword:async pw=>{const {error}=await sb.auth.updateUser({password:pw});if(error)throw fail(error)},
@@ -316,7 +317,10 @@ function realApi(){
     deleteExam:id=>q(sb.from('ex_exams').delete().eq('id',id)),
     results:id=>rpc('ex_admin_results',{p_exam:id}),
     grade:(aid,review)=>rpc('ex_grade',{p_attempt:aid,p_review:review}),
-    setRot:(aid,rot)=>q(sb.from('ex_attempts').update({rot}).eq('id',aid)),
+    setRot:(aid,rot)=>rpc('ex_set_rot',{p_attempt:aid,p_rot:rot}),
+    trainers:()=>rpc('ex_trainers'),
+    saveTrainer:t=>rpc('ex_trainer_save',{p_user:t.user_id||null,p_login:t.login||null,p_name:t.name,p_password:t.password||null,p_specs:t.specialties||[],p_active:t.active!==false}),
+    deleteTrainer:id=>rpc('ex_trainer_delete',{p_user:id}),
     folders:(exam,student,attempt)=>rpc('ex_admin_folders',{p_exam:exam||null,p_student:student||null,p_attempt:attempt||null}),
     deleteAttempt:aid=>q(sb.from('ex_attempts').delete().eq('id',aid)),
     students:()=>q(sb.from('ex_students').select('*').order('full_name')),
@@ -387,6 +391,7 @@ async function route(){const gen=++ROUTE_GEN;stopRun();examMode(false);closeDraw
     if(!API.hasToken())return loginView();
     if(parts[0]==='exam'&&parts[1])return await runExam(parts[1]);
     if(parts[0]==='result'&&parts[1])return await resultView(parts[1]);
+    if(parts[0]==='review'&&parts[1])return await reviewView(parts[1]);
     return await homeView();
   }catch(e){if(gen!==ROUTE_GEN)return;handleErr(e)}}
 const curGen=()=>ROUTE_GEN;
@@ -428,7 +433,9 @@ async function homeView(){const gen=curGen();const h=await API.home();if(gen!==c
       if(a.graded)st+=` <span class="badge b-green">العلامة ${fN(a.score)} / ${fN(a.max_score)}</span>`;else st+=' <span class="badge">بانتظار التصحيح</span>';
       if(e.photos)st+=` <span class="badge">${a.photo_count} صورة</span>`;
       if(a.photos_open)act=`<a class="btn gold" href="#/exam/${e.id}">📷 رفع صور الحل${a.photos_until?' حتى '+esc(fmtT(a.photos_until)):''}</a>`;
-      if(a.graded)act+=` <a class="btn pri" href="#/result/${a.id}">عرض النتيجة</a>`}
+      if(a.graded)act+=` <a class="btn pri" href="#/result/${a.id}">عرض النتيجة</a>`;
+      if(a.can_review)act+=` <a class="btn" href="#/review/${e.id}">📖 مراجعة الأسئلة</a>`;
+      else if(e.review_mode==='end')act+=` <span class="muted small">تُتاح مراجعة الأسئلة بعد انتهاء موعد الاختبار${e.open_to?' '+esc(fmtDT(e.open_to)):''}</span>`}
     return `<div class="card"><div class="spread"><h3>${esc(e.title)}</h3>${e.specialty?`<span class="badge b-gold">${esc(e.specialty)}</span>`:''}</div>
       <div class="muted">${esc(examInfo(e))}</div>${e.description?`<div class="small" style="margin-top:6px">${richText(e.description)}</div>`:''}
       ${e.photos&&!a?'<div class="muted small" style="margin-top:4px">📷 جهّز ورقاً وقلماً: ستصوّر حلّك لكل مسألة وترفعه، ويصحّحه المدرّس.</div>':''}
@@ -581,20 +588,56 @@ async function resultView(aid){const gen=curGen();const r=await API.attempt(aid)
   mathify(el);loadThumbs(el);
   el.addEventListener('click',ev=>{const i=ev.target.closest('img[data-rv]');if(!i)return;const k=i.dataset.rv;lightbox(((a.photos||{})[k]||[]).map(f=>f.path),+i.dataset.j,'')})}
 
+/* ---------- مراجعة أسئلة الاختبار بعد تسليمه (قراءة فقط) ---------- */
+const REVIEW_INJECT=`<style id="olymp-review">#submitBtn,#retryBtn,.ph-slot,#bar,[role=timer],button[type=submit],input[type=submit]{display:none!important}</style>
+<script>(function(){function off(){var h=setTimeout(function(){},0);for(var i=0;i<=h;i++){clearTimeout(i);clearInterval(i)}
+document.querySelectorAll('input,select,textarea').forEach(function(x){x.disabled=true})}
+window.addEventListener('load',function(){off();setTimeout(off,400);setTimeout(off,2000)});document.addEventListener('submit',function(e){e.preventDefault();e.stopImmediatePropagation()},true)})();<\/script>`;
+function reviewHtml(h){h=String(h||'');const i=h.toLowerCase().lastIndexOf('</body>');return i<0?h+REVIEW_INJECT:h.slice(0,i)+REVIEW_INJECT+h.slice(i)}
+async function reviewView(examId){const gen=curGen();view('<div class="loading"><span class="spin"></span></div>');
+  const r=await API.start(examId);if(gen!==curGen())return;try{const h=await API.home();if(gen===curGen())studentBar(h.student)}catch(e){}
+  const e=r.exam,a=r.attempt;
+  if(a.status==='started'){location.hash='#/exam/'+examId;return}
+  if(!e.can_review){view(`<div class="card"><h3>${esc(e.title)}</h3><p>${e.review_mode==='end'?`تُتاح مراجعة الأسئلة بعد انتهاء موعد الاختبار${e.open_to?' '+esc(fmtDT(e.open_to)):''}.`:'لا تُعرض أسئلة هذا الاختبار بعد تسليمه.'}</p><a class="btn" href="#/">العودة إلى اختباراتي</a></div>`);return}
+  const probs=e.problems||[],C=(e.content&&e.content.length?e.content:probs),ph=a.photos||{};
+  const photosRow=k=>{const l=ph[k]||[];return l.length?`<div class="phgrid">${l.map((f,j)=>`<div class="phimg"><img data-ph="${esc(f.path)}" data-rv="${k}" data-j="${j}" alt=""></div>`).join('')}</div>`:''};
+  const top=`<div class="spread"><h2 class="ttl ruqaa">${esc(e.title)}</h2><div class="row">${a.graded?`<a class="btn pri" href="#/result/${a.id}">عرض النتيجة</a>`:''}<a class="btn" href="#/">اختباراتي</a></div></div>
+    <div class="note">📖 وضع المراجعة: تقرأ أسئلة الاختبار كما كانت، ولا يمكن تعديل الإجابات أو إعادة التسليم.</div>`;
+  let el;
+  if(e.kind==='html'){el=view(`${top}<iframe class="xf" id="rvf" title="أسئلة الاختبار" sandbox="allow-scripts allow-modals" style="height:calc(100vh - 220px);min-height:480px"></iframe>
+      ${e.photos&&a.photo_count?`<div class="card"><h3>صور حلّك</h3>${probs.map((p,i)=>(ph[String(i+1)]||[]).length?`<div class="phrh"><b>${esc(p.t||('المسألة '+(i+1)))}</b></div>${photosRow(String(i+1))}`:'').join('')}</div>`:''}`);
+    $('#rvf',el).srcdoc=reviewHtml(e.html)}
+  else{el=view(`${top}${e.description?`<div class="note">${richText(e.description)}</div>`:''}
+    ${C.map((p,i)=>`<section class="problem"><div class="phead"><span class="num">${i+1}</span><b>${esc(p.t||('المسألة '+(i+1)))}</b>${p.max!=null&&p.max!==''?`<span class="marks">${fN(p.max)} درجة</span>`:''}</div>
+      ${p.text||(p.imgs||[]).length?`<div class="stmt">${richText(p.text)}${(p.imgs||[]).map(u=>`<img src="${esc(u)}" alt="">`).join('')}</div>`:''}
+      ${(ph[String(i+1)]||[]).length?`<div class="muted small" style="margin-top:6px">صور حلّك:</div>${photosRow(String(i+1))}`:''}</section>`).join('')}`);
+    mathify(el)}
+  loadThumbs(el);
+  el.addEventListener('click',ev=>{const i=ev.target.closest('img[data-rv]');if(!i)return;const k=i.dataset.rv;lightbox((ph[k]||[]).map(f=>f.path),+i.dataset.j,(probs[+k-1]||{}).t||'')})}
+
 /* =====================================================================
    المشرف
    ===================================================================== */
 let ADM=null,RES=null,SPECS=null;
 const specList=()=>SPECS||['الرياضيات','الفيزياء','الكيمياء','علم الأحياء','المعلوماتية','العلوم النووية'];
 const STATUS={draft:['مسودة',''],open:['مفتوح','b-ok'],closed:['مغلق','b-red']};
-function adminBar(tab){setBar(`<span class="who">🛡️ المشرف</span><span class="sp"></span>
+const STATUS_OPT={draft:'مسودة (مخفي عن الطلاب)',open:'منشور (يُفتح ويُغلق حسب الموعد)',closed:'مغلق'};
+const REVIEW_OPT={submit:'فور تسليمه',end:'بعد انتهاء موعد الاختبار',never:'لا يراها'};
+const isTr=()=>!!(ADM&&ADM.role==='trainer');
+// حالة الاختبار الفعلية الآن، مع الموعد
+function examBadge(e,now){now=now||nowMs();if(e.status==='draft')return['مسودة',''];if(e.status==='closed')return['مغلق','b-red'];
+  const f=e.open_from&&Date.parse(e.open_from),t=e.open_to&&Date.parse(e.open_to);
+  if(f&&now<f)return['مجدول: يُفتح '+fmtDT(e.open_from),'b-gold'];if(t&&now>=t)return['انتهى موعده','b-red'];return['مفتوح الآن','b-ok']}
+function adminBar(tab){setBar(isTr()?`<span class="who">👩‍🏫 ${esc(ADM.name||'المدرب')}</span><span class="sp"></span>
+  <a class="nav ${tab==='exams'?'on':''}" href="#/admin">الاختبارات والعلامات</a><button class="nav" id="alo">خروج</button>`:`<span class="who">🛡️ المشرف</span><span class="sp"></span>
   <a class="nav ${tab==='exams'?'on':''}" href="#/admin">الاختبارات</a><a class="nav ${tab==='students'?'on':''}" href="#/admin/students">الطلاب</a><a class="nav ${tab==='settings'?'on':''}" href="#/admin/settings">الإعدادات</a><button class="nav" id="alo">خروج</button>`);
   $('#alo').onclick=async()=>{await API.adminLogout();ADM=null;location.hash='#/admin';route()}}
 async function adminRoute(p,gen){
-  if(!ADM){const s=await API.adminSession();if(s){try{const me=await API.adminMe();if(me&&me.admin)ADM={email:s.email}}catch(e){}}}
+  if(!ADM){const s=await API.adminSession();if(s){try{setAdm(s.email,await API.adminMe())}catch(e){}}}
   if(gen!==curGen())return;
   if(!ADM)return adminLogin();
-  if(!SPECS){try{const s=await API.settings();SPECS=s.specialties||null;applySettings(s)}catch(e){}}
+  if(!SPECS&&!isTr()){try{const s=await API.settings();SPECS=s.specialties||null;applySettings(s)}catch(e){}}
+  if(isTr()){if(p[0]==='results'&&p[1])return resultsView(p[1]);if(p[0]==='grade'&&p[1]&&p[2])return gradeView(p[1],p[2]);return examsView()}
   if(p[0]==='students')return studentsView();
   if(p[0]==='settings')return settingsView();
   if(p[0]==='new')return examEditor(null);
@@ -602,25 +645,28 @@ async function adminRoute(p,gen){
   if(p[0]==='results'&&p[1])return resultsView(p[1]);
   if(p[0]==='grade'&&p[1]&&p[2])return gradeView(p[1],p[2]);
   return examsView()}
+function setAdm(email,me){ADM=me&&(me.admin||me.trainer)?{email,role:me.admin?'admin':'trainer',name:me.name||'',specialties:me.specialties||[]}:null}
 function adminLogin(){setBar(`<span class="who">${esc(SETTINGS.title||'منصة الاختبارات')}</span><span class="sp"></span><a class="nav" href="#/">دخول الطالب</a>`);
-  view(`<div class="login"><div class="card"><h2 class="ruqaa">دخول المشرف</h2>
-   <form class="form" id="af"><label class="fld"><span>البريد الإلكتروني</span><input type="email" name="e" class="ltr" required autocomplete="username"></label>
+  view(`<div class="login"><div class="card"><h2 class="ruqaa">دخول المشرف أو المدرب</h2>
+   <form class="form" id="af"><label class="fld"><span>البريد الإلكتروني أو اسم الدخول</span><input type="text" name="e" class="ltr" required autocomplete="username" autocapitalize="none" spellcheck="false"></label>
    <label class="fld"><span>كلمة السر</span><input type="password" name="p" class="ltr" required autocomplete="current-password"></label>
    <button class="btn pri" type="submit">دخول</button></form></div></div>`);
   $('#af').addEventListener('submit',async e=>{e.preventDefault();const f=e.target,b=$('button',f);b.disabled=true;
-    try{await API.adminLogin(f.elements.e.value.trim(),f.elements.p.value);ADM={email:f.elements.e.value.trim()};toast('أهلاً بك');route()}catch(err){toast(errMsg(err),'err')}finally{b.disabled=false}})}
+    try{const me=await API.adminLogin(f.elements.e.value.trim(),f.elements.p.value);setAdm(f.elements.e.value.trim(),me);toast('أهلاً '+(isTr()&&ADM.name?ADM.name:'بك'));route()}catch(err){toast(errMsg(err),'err')}finally{b.disabled=false}})}
 
 /* ---------- قائمة الاختبارات ---------- */
 async function examsView(){const gen=curGen();adminBar('exams');view('<div class="loading"><span class="spin"></span></div>');
   const list=await API.exams();if(gen!==curGen())return;
-  view(`<div class="spread"><h2 class="ttl ruqaa">الاختبارات</h2><a class="btn pri" href="#/admin/new">＋ اختبار جديد</a></div>
-   ${list.length?`<div class="grid">${list.map(e=>{const s=STATUS[e.status]||STATUS.draft;return `<div class="card">
+  const tr=isTr(),now=nowMs();
+  view(`<div class="spread"><h2 class="ttl ruqaa">الاختبارات</h2>${tr?'':'<a class="btn pri" href="#/admin/new">＋ اختبار جديد</a>'}</div>
+   ${tr?`<div class="note small">ترى هنا علامات ${ADM.specialties&&ADM.specialties.length?'طلاب '+esc(ADM.specialties.join('، ')):'الطلاب'} وتصحّح أوراقهم. تعديل الاختبارات والطلاب للمشرف.</div>`:''}
+   ${list.length?`<div class="grid">${list.map(e=>{const s=examBadge(e,now);return `<div class="card">
      <div class="spread"><h3>${esc(e.title||'بلا عنوان')}</h3><span class="badge ${s[1]}">${s[0]}</span></div>
      <div class="muted small">${esc(e.specialty||'كل الاختصاصات')} · ${e.kind==='html'?'ملف HTML':'مسائل مكتوبة'} · ${nProb(e.nprob)} · ${e.timer_mode==='total'?e.minutes+' دقيقة':'بلا مؤقت'}${e.photos?' · 📷 صور':''}</div>
      ${e.open_from||e.open_to?`<div class="muted small">${e.open_from?'من '+esc(fmtDT(e.open_from)):''}${e.open_to?' إلى '+esc(fmtDT(e.open_to)):''}</div>`:''}
      <div class="row small" style="margin:8px 0"><span class="badge">المعنيّون ${e.eligible}</span><span class="badge">بدأ ${e.started}</span><span class="badge b-ok">سلّم ${e.submitted}</span><span class="badge b-green">صُحّح ${e.graded}</span></div>
-     <div class="row"><a class="btn pri sm" href="#/admin/results/${e.id}">النتائج والتصحيح</a><a class="btn sm" href="#/admin/edit/${e.id}">تعديل</a><button class="btn sm" data-copy="${e.id}">نسخ</button><button class="btn sm danger" data-del="${e.id}">حذف</button></div></div>`}).join('')}</div>`
-     :'<div class="card empty">لا اختبارات بعد. اضغط «اختبار جديد» لإنشاء أول اختبار.</div>'}`);
+     <div class="row"><a class="btn pri sm" href="#/admin/results/${e.id}">النتائج والتصحيح</a>${tr?'':`<a class="btn sm" href="#/admin/edit/${e.id}">تعديل</a><button class="btn sm" data-copy="${e.id}">نسخ</button><button class="btn sm danger" data-del="${e.id}">حذف</button>`}</div></div>`}).join('')}</div>`
+     :`<div class="card empty">${tr?'لا اختبارات منشورة لاختصاصك بعد.':'لا اختبارات بعد. اضغط «اختبار جديد» لإنشاء أول اختبار.'}</div>`}`);
   $$('[data-copy]').forEach(b=>b.onclick=async()=>{try{const e=await API.getExam(b.dataset.copy);const c={...e,id:uuid(),title:e.title+' (نسخة)',status:'draft',open_from:null,open_to:null};delete c.created_at;await API.saveExam(c);toast('نُسخ الاختبار ✓');location.hash='#/admin/edit/'+c.id}catch(err){toast(errMsg(err),'err')}});
   $$('[data-del]').forEach(b=>b.onclick=async()=>{const e=list.find(x=>x.id===b.dataset.del);
     if(!await confirmBox(`حذف «${esc(e.title)}» نهائياً مع كل محاولاته (${e.started}) وصورها؟ لا يمكن التراجع.`,'حذف نهائي','danger solid'))return;
@@ -642,15 +688,15 @@ function detectProblems(txt,maxScore){txt=String(txt||'');
   return ps}
 async function examEditor(id){const gen=curGen();adminBar('exams');let d;
   if(id){view('<div class="loading"><span class="spin"></span></div>');d=await API.getExam(id);if(gen!==curGen())return}
-  else d={id:uuid(),_new:true,title:'',specialty:'',description:'',status:'draft',open_from:null,open_to:null,timer_mode:'total',minutes:60,photos:true,photo_grace_min:15,show_results:true,kind:'problems',html:'',html_name:'',problems:[{t:'المسألة 1',max:10,text:'',imgs:[],sol:''}]};
-  d.problems=Array.isArray(d.problems)?d.problems:[];
+  else d={id:uuid(),_new:true,review_mode:'submit',title:'',specialty:'',description:'',status:'draft',open_from:null,open_to:null,timer_mode:'total',minutes:60,photos:true,photo_grace_min:15,show_results:true,kind:'problems',html:'',html_name:'',problems:[{t:'المسألة 1',max:10,text:'',imgs:[],sol:''}]};
+  d.problems=Array.isArray(d.problems)?d.problems:[];d.review_mode=d.review_mode||'submit';
   const specOpts=v=>`<option value="">كل الاختصاصات</option>${[...new Set([...specList(),...(v?[v]:[])])].map(s=>`<option ${s===v?'selected':''}>${esc(s)}</option>`).join('')}`;
   const tot=()=>d.problems.reduce((a,p)=>a+(+p.max||0),0);
   const el=view(`<div class="spread"><h2 class="ttl ruqaa">${d._new?'اختبار جديد':'تعديل الاختبار'}</h2><div class="row">${d._new?'':`<a class="btn" href="#/admin/results/${d.id}">النتائج</a>`}<a class="btn" href="#/admin">رجوع</a></div></div>
    <div class="card"><div class="form">
     <label class="fld full"><span>عنوان الاختبار</span><input type="text" data-f="title" value="${esc(d.title)}" placeholder="مثلاً: الاختبار التجريبي الأول للفيزياء"></label>
     <label class="fld"><span>الاختصاص</span><select data-f="specialty">${specOpts(d.specialty)}</select><small>يرى الاختبار طلاب هذا الاختصاص فقط.</small></label>
-    <label class="fld"><span>الحالة</span><select data-f="status">${Object.entries(STATUS).map(([k,v])=>`<option value="${k}" ${d.status===k?'selected':''}>${v[0]}</option>`).join('')}</select><small>المسودة لا يراها الطلاب، والمغلق لا يمكن بدؤه.</small></label>
+    <label class="fld"><span>الحالة</span><select data-f="status">${Object.entries(STATUS_OPT).map(([k,v])=>`<option value="${k}" ${d.status===k?'selected':''}>${v}</option>`).join('')}</select><small id="stHint"></small></label>
     <label class="fld"><span>يبدأ في (اختياري)</span><input type="datetime-local" data-f="open_from" value="${toLocalInput(d.open_from)}"></label>
     <label class="fld"><span>ينتهي في (اختياري)</span><input type="datetime-local" data-f="open_to" value="${toLocalInput(d.open_to)}"><small>عند هذا الوقت يُسلَّم كل اختبار مفتوح، حتى لو بقي من مدته شيء.</small></label>
     <label class="fld"><span>المؤقت</span><select data-f="timer_mode"><option value="total" ${d.timer_mode==='total'?'selected':''}>مدة محددة للاختبار</option><option value="none" ${d.timer_mode==='none'?'selected':''}>بلا مؤقت</option></select></label>
@@ -659,12 +705,14 @@ async function examEditor(id){const gen=curGen();adminBar('exams');let d;
     <label class="chk fld"><input type="checkbox" data-f="photos" ${d.photos?'checked':''}> 📷 يرفع الطالب صور حلّه لكل مسألة</label>
     <label class="fld" id="graceF"><span>مهلة رفع الصور بعد التسليم (دقائق)</span><input type="number" min="0" max="1440" data-f="photo_grace_min" value="${d.photo_grace_min}"></label>
     <label class="chk fld"><input type="checkbox" data-f="show_results" ${d.show_results?'checked':''}> إظهار العلامة للطالب فور تصحيحه</label>
+    <label class="fld"><span>يرى الطالب أسئلة الاختبار بعد تسليمه</span><select data-f="review_mode">${Object.entries(REVIEW_OPT).map(([k,v])=>`<option value="${k}" ${d.review_mode===k?'selected':''}>${v}</option>`).join('')}</select><small>يراجعها من زرّ «مراجعة الأسئلة» في صفحته، بلا تعديل.</small></label>
    </div></div>
    <div class="card"><h3>محتوى الاختبار</h3>
     <div class="row" style="margin-bottom:8px"><label class="chk"><input type="radio" name="kind" value="problems" ${d.kind==='problems'?'checked':''}> مسائل أكتبها هنا</label><label class="chk"><input type="radio" name="kind" value="html" ${d.kind==='html'?'checked':''}> ملف اختبار HTML جاهز</label></div>
     <div id="htmlBox"></div><div id="probBox"></div></div>
    <div class="row" style="margin:16px 0"><button class="btn pri" id="saveEx">💾 حفظ الاختبار</button><button class="btn" id="pvEx">👁️ معاينة كما يراها الطالب</button><a class="btn" href="#/admin">إلغاء</a></div>`);
-  const syncVis=()=>{$('#minF',el).style.display=d.timer_mode==='total'?'':'none';$('#graceF',el).style.display=d.photos?'':'none'};
+  const syncVis=()=>{$('#minF',el).style.display=d.timer_mode==='total'?'':'none';$('#graceF',el).style.display=d.photos?'':'none';
+    const h=$('#stHint',el),b=examBadge(d);h.textContent=d.status==='draft'?'لا يراه الطلاب. حدّد موعد البدء ليُنشر تلقائياً.':d.status==='closed'?'لا يمكن بدؤه، ويرى الطلاب نتائجهم فيه.':(d.open_from||d.open_to?'الآن: '+b[0]+(d.open_to?' · يُغلق '+fmtDT(d.open_to):''):'مفتوح للطلاب الآن، بلا موعد.')};
   const drawHtml=()=>{const h=$('#htmlBox',el);if(d.kind!=='html'){h.innerHTML='';return}const bridge=/olymp-exam-result/.test(d.html),btns=/olymp-photos-open/.test(d.html);
     h.innerHTML=`<div class="row"><label class="btn gold">📄 ${d.html?'استبدال الملف':'رفع ملف الاختبار (.html)'}<input type="file" accept=".html,.htm,text/html" id="hf" hidden></label>${d.html?`<span class="badge">${esc(d.html_name||'ملف')} · ${Math.round(d.html.length/1024)} KB</span><button class="btn sm" id="hpv">معاينة الملف</button><button class="btn sm" id="hdet">اكتشاف المسائل من الملف</button>`:''}</div>
      ${d.html?`<div class="note ${bridge?'ok':''}">${bridge?'✓ الملف يرسل علامة التصحيح الآلي إلى المنصة، وتُحفظ للاستئناس عند التصحيح.':'ℹ️ الملف لا يرسل علامة إلى المنصة. يعمل الاختبار عادياً، وتضع العلامة بالتصحيح اليدوي.'}${d.photos?(btns?' ويعرض زرّ «صوّر حلّك» داخل كل مسألة.':' ويرفع الطالب صوره من زرّ «📷 صور الحل» في الأعلى.'):''}</div>`:''}
@@ -685,7 +733,8 @@ async function examEditor(id){const gen=curGen();adminBar('exams');let d;
        <details ${p.sol?'open':''}><summary class="muted small" style="cursor:pointer">الحل النموذجي (اختياري، يظهر للطالب مع علامته)</summary><textarea data-pf="sol" placeholder="الحل النموذجي">${esc(p.sol||'')}</textarea></details>`:''}</div>`).join('')}
      <button class="btn" id="addP">＋ إضافة مسألة</button>${!d.problems.length?'<div class="muted small" style="margin-top:6px">بلا مسائل: يرفع الطالب كل صوره في مكان واحد، وتضع علامة واحدة للاختبار كله.</div>':''}`;
     $('#addP',h).onclick=()=>{d.problems.push({t:'المسألة '+(d.problems.length+1),max:10,text:'',imgs:[],sol:''});drawProbs()}};
-  el.addEventListener('input',e=>{const f=e.target.dataset.f;if(f){if(e.target.type==='checkbox')d[f]=e.target.checked;else if(e.target.type==='datetime-local')d[f]=fromLocalInput(e.target.value);else if(e.target.type==='number')d[f]=e.target.value===''?null:+e.target.value;else d[f]=e.target.value;syncVis();return}
+  el.addEventListener('input',e=>{const f=e.target.dataset.f;if(f){if(e.target.type==='checkbox')d[f]=e.target.checked;else if(e.target.type==='datetime-local'){d[f]=fromLocalInput(e.target.value);
+      if(d[f]&&d.status==='draft'){d.status='open';$('[data-f=status]',el).value='open';toast('سيُنشر الاختبار تلقائياً: يُفتح في موعد البدء ويُغلق في موعد الانتهاء')}}else if(e.target.type==='number')d[f]=e.target.value===''?null:+e.target.value;else d[f]=e.target.value;syncVis();return}
     const pf=e.target.dataset.pf;if(pf){const i=+e.target.closest('[data-pi]').dataset.pi;d.problems[i][pf]=pf==='max'?(e.target.value===''?null:+e.target.value):e.target.value;if(pf==='max')$('#probBox .badge',el).textContent=`المجموع ${fN(tot())} درجة`}});
   el.addEventListener('change',async e=>{if(e.target.name==='kind'){d.kind=e.target.value;drawHtml();drawProbs();return}
     if(e.target.matches('select[data-f]')){d[e.target.dataset.f]=e.target.value;syncVis();return}
@@ -705,7 +754,7 @@ async function examEditor(id){const gen=curGen();adminBar('exams');let d;
     if(d.open_from&&d.open_to&&Date.parse(d.open_to)<=Date.parse(d.open_from)){toast('وقت الانتهاء قبل وقت البدء','err');return}
     const row={id:d.id,title:d.title.trim(),specialty:d.specialty||'',description:d.description||'',status:d.status,open_from:d.open_from||null,open_to:d.open_to||null,
       timer_mode:d.timer_mode,minutes:Math.max(1,Math.min(1440,Math.round(+d.minutes||60))),photos:!!d.photos,photo_grace_min:Math.max(0,Math.min(1440,Math.round(+d.photo_grace_min||0))),
-      show_results:!!d.show_results,kind:d.kind,html:d.kind==='html'?d.html:'',html_name:d.kind==='html'?d.html_name:'',
+      show_results:!!d.show_results,review_mode:d.review_mode||'submit',kind:d.kind,html:d.kind==='html'?d.html:'',html_name:d.kind==='html'?d.html_name:'',
       problems:d.problems.map(p=>({t:(p.t||'').trim(),max:+p.max,...(d.kind==='problems'?{text:p.text||'',imgs:p.imgs||[],sol:p.sol||''}:{})}))};
     const size=JSON.stringify(row).length;if(size>4e6){toast('الاختبار كبير جداً (الصور كثيرة أو كبيرة). قلّل الصور.','err');return}
     b.disabled=true;try{await API.saveExam(row);toast('حُفظ الاختبار ✓');location.hash='#/admin/results/'+row.id}catch(err){toast(errMsg(err),'err')}finally{b.disabled=false}};
@@ -722,8 +771,8 @@ async function resultsView(id){const gen=curGen();adminBar('exams');view('<div c
   const avg=gr.length?gr.reduce((a,r)=>a+(r.attempt.max_score?100*r.attempt.score/r.attempt.max_score:0),0)/gr.length:null;
   const F={all:'الكل',wait:'بانتظار التصحيح',graded:'صُحّح',started:'يؤدي الآن',none:'لم يبدأ'};
   const vis=rows.filter(r=>{const a=r.attempt;return RES_FILTER==='all'||(RES_FILTER==='wait'&&a&&a.status==='submitted'&&!a.graded_at)||(RES_FILTER==='graded'&&a&&a.graded_at)||(RES_FILTER==='started'&&a&&a.status==='started')||(RES_FILTER==='none'&&!a)});
-  const s=STATUS[e.status]||STATUS.draft;
-  const el=view(`<div class="spread"><h2 class="ttl ruqaa">${esc(e.title)}</h2><div class="row"><a class="btn" href="#/admin/edit/${e.id}">تعديل الاختبار</a><a class="btn" href="#/admin">رجوع</a></div></div>
+  const s=examBadge(e,now),tr=isTr();
+  const el=view(`<div class="spread"><h2 class="ttl ruqaa">${esc(e.title)}</h2><div class="row">${tr?'':`<a class="btn" href="#/admin/edit/${e.id}">تعديل الاختبار</a>`}<a class="btn" href="#/admin">رجوع</a></div></div>
    <div class="muted"><span class="badge ${s[1]}">${s[0]}</span> ${esc(e.specialty||'كل الاختصاصات')} · ${e.timer_mode==='total'?e.minutes+' دقيقة':'بلا مؤقت'} · ${nProb(P.length)} · ${fN(P.reduce((a,p)=>a+(+p.max||0),0))} درجة</div>
    <div class="stats"><div>المعنيّون<b>${rows.length}</b></div><div>بدأوا<b>${rows.filter(r=>r.attempt).length}</b></div><div>سلّموا<b>${sub.length}</b></div><div>بانتظار التصحيح<b>${wait.length}</b></div><div>صُحّح<b>${gr.length}</b></div><div>المتوسط<b>${avg==null?'—':Math.round(avg)+'%'}</b></div></div>
    <div class="row" style="margin-bottom:10px">${wait.length?`<a class="btn pri" href="#/admin/grade/${e.id}/${wait[0].attempt.id}">✍️ صحّح التالي (${wait.length})</a>`:''}
@@ -734,7 +783,7 @@ async function resultsView(id){const gen=curGen();adminBar('exams');view('<div c
       <td class="small">${a&&a.submitted_at?esc(fmtT(a.submitted_at)):''}</td>${e.photos?`<td>${a?`<span class="badge ${a.photo_count?'':'b-red'}">${a.photo_count}</span>`:''}</td>`:''}
       ${e.kind==='html'?`<td class="ltr small">${a&&a.auto_score!=null?fN(a.auto_score)+' / '+fN(a.auto_max):''}</td>`:''}
       <td><b>${a&&a.graded_at?fN(a.score)+' / '+fN(a.max_score):''}</b></td>
-      <td><div class="row" style="gap:4px;flex-wrap:nowrap">${a&&a.status==='submitted'?`<a class="btn sm ${a.graded_at?'':'pri'}" href="#/admin/grade/${e.id}/${a.id}">${a.graded_at?'مراجعة':'تصحيح'}</a>`:''}${a&&a.photo_count?`<button class="btn sm" data-pdf="${a.id}">PDF</button>`:''}${a?`<button class="btn sm danger" data-reset="${a.id}" title="حذف المحاولة ليعيد الطالب الاختبار">إعادة</button>`:''}</div></td></tr>`}).join('')}</table></div>`
+      <td><div class="row" style="gap:4px;flex-wrap:nowrap">${a&&a.status==='submitted'?`<a class="btn sm ${a.graded_at?'':'pri'}" href="#/admin/grade/${e.id}/${a.id}">${a.graded_at?'مراجعة':'تصحيح'}</a>`:''}${a&&a.photo_count?`<button class="btn sm" data-pdf="${a.id}">PDF</button>`:''}${a&&!tr?`<button class="btn sm danger" data-reset="${a.id}" title="حذف المحاولة ليعيد الطالب الاختبار">إعادة</button>`:''}</div></td></tr>`}).join('')}</table></div>`
      :'<div class="card empty">لا طلاب في هذا الاختصاص. أضفهم من صفحة «الطلاب».</div>'}`);
   $$('[data-flt]',el).forEach(b=>b.onclick=()=>{RES_FILTER=b.dataset.flt;resultsView(id)});
   $('#rf',el).onclick=()=>resultsView(id);
@@ -798,11 +847,11 @@ async function studentsView(){const gen=curGen();adminBar('students');view('<div
   const list=await API.students();if(gen!==curGen())return;
   const draw=()=>{const q=digits(STU_Q).trim(),vis=list.filter(s=>(!STU_S||s.specialty===STU_S)&&(!q||s.full_name.includes(q)||String(s.number).includes(q)));
     $('#stuT').innerHTML=vis.length?`<table class="tbl"><tr><th>#</th><th>الاسم</th><th>الرقم</th><th>الرمز السري</th><th>الاختصاص</th><th>الصف</th><th></th></tr>${vis.map((s,i)=>`<tr${s.active?'':' style="opacity:.55"'}><td class="n">${i+1}</td><td>${esc(s.full_name)}${s.active?'':' <span class="badge">موقوف</span>'}</td><td class="ltr">${esc(s.number)}</td><td class="ltr"><b>${esc(s.pin)}</b></td><td>${esc(s.specialty)}</td><td>${esc(s.grade)}</td>
-      <td><div class="row" style="gap:4px;flex-wrap:nowrap"><button class="btn sm" data-ed="${s.id}">تعديل</button><button class="btn sm danger" data-dl="${s.id}">حذف</button></div></td></tr>`).join('')}</table>`:'<div class="empty">لا طلاب</div>';
+      <td><div class="row" style="gap:4px;flex-wrap:nowrap"><button class="btn sm gold" data-card="${s.id}">🪪 بطاقة</button><button class="btn sm" data-ed="${s.id}">تعديل</button><button class="btn sm danger" data-dl="${s.id}">حذف</button></div></td></tr>`).join('')}</table>`:'<div class="empty">لا طلاب</div>';
     $('#stuN').textContent=`${vis.length} من ${list.length}`};
-  const el=view(`<div class="spread"><h2 class="ttl ruqaa">الطلاب</h2><div class="row"><button class="btn pri" id="addS">＋ طالب</button><button class="btn gold" id="impS">📋 لصق من Excel</button><button class="btn" id="cards">🖨️ بطاقات الدخول</button><button class="btn" id="csvS">📊 تصدير</button></div></div>
+  const el=view(`<div class="spread"><h2 class="ttl ruqaa">الطلاب</h2><div class="row"><button class="btn pri" id="addS">＋ طالب</button><button class="btn gold" id="impS">📋 لصق من Excel</button><button class="btn" id="cards">🖨️ طباعة البطاقات</button><button class="btn" id="cardsZip">🗂️ صور كل البطاقات (ZIP)</button><button class="btn" id="csvS">📊 تصدير</button></div></div>
    <div class="row" style="margin:8px 0"><input type="search" id="sq" placeholder="بحث بالاسم أو الرقم" value="${esc(STU_Q)}" style="max-width:260px"><select id="ss" style="max-width:200px"><option value="">كل الاختصاصات</option>${specList().map(s=>`<option ${s===STU_S?'selected':''}>${esc(s)}</option>`).join('')}</select><span class="muted" id="stuN"></span></div>
-   <div class="note small">يدخل الطالب برقمه ورمزه السري. أعطِ كل طالب بطاقته من زرّ «بطاقات الدخول».</div><div class="tw" id="stuT"></div>`);
+   <div class="note small">يدخل الطالب برقمه ورمزه السري. زرّ «🪪 بطاقة» يجهّز بطاقة دخول الطالب لتنسخ نصها أو تنزّلها صورة وترسلها له.</div><div class="tw" id="stuT"></div>`);
   $('#sq').oninput=e=>{STU_Q=e.target.value;draw()};$('#ss').onchange=e=>{STU_S=e.target.value;draw()};draw();
   const nextNum=()=>String(Math.max(1000,...list.map(s=>+s.number||0))+1);
   const form=s=>modal({title:s?'تعديل طالب':'طالب جديد',body:`<form class="form"><label class="fld full"><span>الاسم الكامل</span><input type="text" name="full_name" value="${esc(s?s.full_name:'')}" required></label>
@@ -815,7 +864,8 @@ async function studentsView(){const gen=curGen();adminBar('students');view('<div
     buttons:[{label:'حفظ',cls:'pri',onClick:async m=>{const f=$('form',m),v={id:s?s.id:uuid(),full_name:f.elements.full_name.value.trim(),number:digits(f.elements.number.value).trim(),pin:digits(f.elements.pin.value).trim(),specialty:f.elements.specialty.value,grade:f.elements.grade.value.trim(),notes:f.elements.notes.value.trim(),active:f.elements.active.checked};
       if(!v.full_name||!v.number||!v.pin){toast('الاسم والرقم والرمز مطلوبة','err');return false}await API.saveStudent(v);toast('حُفظ ✓');studentsView()}},{label:'إلغاء'}]});
   $('#addS').onclick=()=>form(null);
-  el.addEventListener('click',async e=>{const ed=e.target.closest('[data-ed]');if(ed){form(list.find(s=>s.id===ed.dataset.ed));return}
+  el.addEventListener('click',async e=>{const cd=e.target.closest('[data-card]');if(cd){cardModal(list.find(s=>s.id===cd.dataset.card),()=>draw());return}
+    const ed=e.target.closest('[data-ed]');if(ed){form(list.find(s=>s.id===ed.dataset.ed));return}
     const dl=e.target.closest('[data-dl]');if(dl){const s=list.find(x=>x.id===dl.dataset.dl);if(!await confirmBox(`حذف الطالب <b>${esc(s.full_name)}</b> مع كل محاولاته وصوره؟ لا يمكن التراجع.`,'حذف','danger solid'))return;
       try{await cleanupFolders(await API.folders(null,s.id,null));await API.deleteStudent(s.id);toast('حُذف الطالب');studentsView()}catch(err){toast(errMsg(err),'err')}}});
   $('#impS').onclick=()=>modal({title:'إضافة طلاب من Excel',wide:true,body:`<p class="muted">انسخ الصفوف من Excel والصقها هنا، بهذا الترتيب للأعمدة:<br><b>الاسم · الرقم · الاختصاص · الصف · الرمز السري</b><br>الرقم والصف والرمز اختيارية: يُعطى الطالب بلا رقم رقماً جديداً، وبلا رمز رمزاً عشوائياً. الطالب الموجود برقمه نفسه تُحدَّث بياناته.</p><textarea id="pst" style="min-height:220px" placeholder="أحمد الخطيب	1001	الفيزياء	العاشر"></textarea><div id="pvw" class="muted small"></div>`,
@@ -826,6 +876,7 @@ async function studentsView(){const gen=curGen();adminBar('students');view('<div
       await API.saveStudents(out);toast(`تمت إضافة الطلاب أو تحديثهم: ${out.length} ✓`);studentsView()}},{label:'إلغاء'}]});
   $('#csvS').onclick=()=>{const q=v=>{v=v==null?'':String(v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
     download(new Blob(['﻿'+[['الاسم','الرقم','الرمز السري','الاختصاص','الصف'].join(','),...list.map(s=>[s.full_name,s.number,s.pin,s.specialty,s.grade].map(q).join(','))].join('\r\n')],{type:'text/csv;charset=utf-8'}),'الطلاب.csv')};
+  $('#cardsZip').onclick=ev=>{const q=digits(STU_Q).trim();cardsZip(list.filter(s=>s.active&&(!STU_S||s.specialty===STU_S)&&(!q||s.full_name.includes(q)||String(s.number).includes(q))),ev.currentTarget)};
   $('#cards').onclick=()=>{const q=digits(STU_Q).trim(),vis=list.filter(s=>s.active&&(!STU_S||s.specialty===STU_S)&&(!q||s.full_name.includes(q)||String(s.number).includes(q)));
     const url=location.href.split('#')[0],w=window.open('','_blank');if(!w){toast('اسمح بالنوافذ المنبثقة لطباعة البطاقات','err');return}
     w.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>بطاقات الدخول</title><style>body{font-family:"Noto Naskh Arabic",Tahoma,sans-serif;margin:10mm}.g{display:grid;grid-template-columns:1fr 1fr;gap:6mm}.c{border:1.5px dashed #b9862c;border-radius:10px;padding:5mm 6mm;break-inside:avoid}.c h4{margin:0 0 2mm;color:#1d4a38;font-size:15pt}.c p{margin:1mm 0;font-size:12pt}.c b{font-family:monospace;font-size:15pt;direction:ltr;display:inline-block}.u{font-size:9.5pt;color:#555;direction:ltr;text-align:left;word-break:break-all}</style></head><body><div class="g">${vis.map(s=>`<div class="c"><h4>${esc(s.full_name)}</h4><p>${esc(s.specialty)}</p><p>رقم الطالب: <b>${esc(s.number)}</b></p><p>الرمز السري: <b>${esc(s.pin)}</b></p><p class="u">${esc(url)}</p></div>`).join('')}</div><script>setTimeout(()=>print(),400)<\/script></body></html>`);w.document.close()}}
@@ -839,13 +890,104 @@ async function settingsView(){const gen=curGen();adminBar('settings');const s=aw
    <div class="card"><h3>العنوان والاختصاصات</h3><div class="form">
     <label class="fld"><span>اسم المنصة</span><input type="text" id="sT" value="${esc(s.title||'منصة الاختبارات')}"></label>
     <label class="fld"><span>العام الدراسي (يظهر في الترويسة)</span><input type="text" id="sS" value="${esc(s.season||'')}"></label>
-    <label class="fld full"><span>الاختصاصات (واحد في كل سطر)</span><textarea id="sP" style="min-height:160px">${esc((s.specialties||specList()).join('\n'))}</textarea></label></div>
+    <label class="fld full"><span>الاختصاصات (واحد في كل سطر)</span><textarea id="sP" style="min-height:160px">${esc((s.specialties||specList()).join('\n'))}</textarea></label>
+    <label class="fld full"><span>السطر الأخير في بطاقة دخول الطالب</span><input type="text" id="sF" value="${esc(s.card_footer??CARD_FOOTER)}"></label></div>
     <button class="btn pri" id="sv" style="margin-top:10px">حفظ</button></div>
-   <div class="card"><h3>كلمة سر المشرف</h3><div class="form"><label class="fld"><span>كلمة السر الجديدة</span><input type="password" id="np" class="ltr" autocomplete="new-password"></label></div><button class="btn" id="cp" style="margin-top:10px">تغيير كلمة السر</button><div class="muted small">الحساب: ${esc(ADM.email||'')}</div></div>`);
+   <div class="card"><h3>كلمة سر المشرف</h3><div class="form"><label class="fld"><span>كلمة السر الجديدة</span><input type="password" id="np" class="ltr" autocomplete="new-password"></label></div><button class="btn" id="cp" style="margin-top:10px">تغيير كلمة السر</button><div class="muted small">الحساب: ${esc(ADM.email||'')}</div></div>
+   <div class="card" id="trBox"><div class="spread"><h3>حسابات المدربين</h3><button class="btn pri sm" id="addT">＋ مدرب</button></div>
+    <div class="muted small">المدرب يدخل من صفحة المشرف نفسها باسم الدخول وكلمة السر، فيرى الاختبارات المنشورة وعلامات طلاب اختصاصاته ويصحّح أوراقهم وينزّلها PDF. لا يرى الطلاب ولا الإعدادات، ولا يعدّل الاختبارات أو يحذف شيئاً.</div>
+    <div id="trList" class="tw" style="margin-top:8px"><div class="loading"><span class="spin"></span></div></div></div>`);
+  trainersBox(el);
   $('#cpy').onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText(url).then(()=>toast('نُسخ الرابط ✓'))};
   $('#sv').onclick=async()=>{const sp=$('#sP').value.split(/\n/).map(x=>x.trim()).filter(Boolean);if(!sp.length){toast('أضف اختصاصاً واحداً على الأقل','err');return}
-    const data={...s,title:$('#sT').value.trim()||'منصة الاختبارات',season:$('#sS').value.trim(),specialties:sp};try{await API.saveSettings(data);SPECS=sp;applySettings(data);toast('حُفظت الإعدادات ✓')}catch(err){toast(errMsg(err),'err')}};
+    const data={...s,title:$('#sT').value.trim()||'منصة الاختبارات',season:$('#sS').value.trim(),specialties:sp,card_footer:$('#sF').value.trim()};try{await API.saveSettings(data);SPECS=sp;applySettings(data);toast('حُفظت الإعدادات ✓')}catch(err){toast(errMsg(err),'err')}};
   $('#cp').onclick=async()=>{const p=$('#np').value;if(p.length<8){toast('كلمة السر 8 أحرف على الأقل','err');return}try{await API.changePassword(p);$('#np').value='';toast('تغيّرت كلمة السر ✓')}catch(err){toast(errMsg(err),'err')}}}
+
+/* ---------- بطاقة دخول الطالب ---------- */
+const CARD_FOOTER='تطوير وإشراف: المهندس أسامة ياسر الصلخدي';
+const siteUrl=()=>location.href.split('#')[0];
+const cardTitle=s=>(SETTINGS.title||'منصة الاختبارات')+(s.specialty?` (اختصاص ${s.specialty})`:'');
+const cardFooter=()=>SETTINGS.card_footer??CARD_FOOTER;
+function cardText(s){const L=[cardTitle(s),'بطاقة دخول الطالب','',`الاسم: ${s.full_name}`];if(s.specialty)L.push(`الاختصاص: ${s.specialty}`);if(s.grade)L.push(`الصف: ${s.grade}`);
+  L.push(`رقم الطالب: ${s.number}`,`الرمز السري: ${s.pin}`,'',`رابط المنصة: ${siteUrl()}`,'ادخل إلى الرابط واكتب رقم الطالب والرمز السري.');if(cardFooter())L.push('',cardFooter());return L.join('\n')}
+async function cardFonts(){try{if(document.fonts&&document.fonts.load)await Promise.all(['bold 60px "Aref Ruqaa"','40px "Noto Naskh Arabic"','bold 60px "Noto Naskh Arabic"'].map(f=>document.fonts.load(f,'أبج')))}catch(e){}}
+function wrapLines(x,text,maxW,chars){const out=[];let cur='';const parts=chars?[...String(text)]:String(text).split(' ');
+  for(const p of parts){const t=cur?(chars?cur+p:cur+' '+p):p;if(x.measureText(t).width>maxW&&cur){out.push(cur);cur=p}else cur=t}if(cur)out.push(cur);return out}
+// يرسم البطاقة على canvas ويعيده (أو null إن لم يدعم المتصفح الرسم)
+function drawCard(s,cv){const W=1080,H=1350,c=cv||document.createElement('canvas');c.width=W;c.height=H;const x=c.getContext&&c.getContext('2d');if(!x)return null;
+  const G='#1d4a38',GD='#b9862c',N='"Noto Naskh Arabic","Noto Naskh",Tahoma,sans-serif',RQ='"Aref Ruqaa","Noto Naskh Arabic",serif';
+  const rr=(X,Y,w,h,r)=>{x.beginPath();x.moveTo(X+r,Y);x.arcTo(X+w,Y,X+w,Y+h,r);x.arcTo(X+w,Y+h,X,Y+h,r);x.arcTo(X,Y+h,X,Y,r);x.arcTo(X,Y,X+w,Y,r);x.closePath()};
+  const T=(t,X,Y,font,col,al,dir)=>{x.font=font;x.fillStyle=col;x.textAlign=al||'center';x.direction=dir||'rtl';x.fillText(t,X,Y)};
+  x.fillStyle='#efe7d3';x.fillRect(0,0,W,H);x.strokeStyle='rgba(29,74,56,.06)';x.lineWidth=1;for(let i=0;i<W;i+=36){x.beginPath();x.moveTo(i,0);x.lineTo(i,H);x.stroke()}for(let i=0;i<H;i+=36){x.beginPath();x.moveTo(0,i);x.lineTo(W,i);x.stroke()}
+  rr(40,40,W-80,H-80,34);x.fillStyle='#fffdf7';x.fill();x.lineWidth=5;x.strokeStyle=GD;x.stroke();
+  x.save();rr(40,40,W-80,H-80,34);x.clip();x.fillStyle=G;x.fillRect(40,40,W-80,300);x.fillStyle=GD;x.fillRect(40,336,W-80,8);x.restore();
+  x.font=`bold 58px ${RQ}`;x.direction='rtl';let tl=wrapLines(x,cardTitle(s),900);if(tl.length>2){x.font=`bold 46px ${RQ}`;tl=wrapLines(x,cardTitle(s),900).slice(0,3)}
+  const tf=x.font,th=tl.length>2?58:72;let y=(tl.length>1?135:170)-(tl.length>2?20:0);tl.forEach(l=>{T(l,W/2,y,tf,'#f3e2b8');y+=th});
+  T('بطاقة دخول الطالب',W/2,300,`500 40px ${N}`,'#ffffff');
+  x.font=`bold 64px ${N}`;x.direction='rtl';const nl=wrapLines(x,s.full_name||'',900).slice(0,2);y=nl.length>1?430:455;nl.forEach(l=>{T(l,W/2,y,`bold 64px ${N}`,G);y+=76});
+  const sub=[s.specialty?'الاختصاص: '+s.specialty:'',s.grade?'الصف: '+s.grade:''].filter(Boolean).join('  ·  ');if(sub)T(sub,W/2,y-4,`40px ${N}`,'#4a4a4a');
+  const box=(Y,label,val)=>{rr(100,Y,W-200,130,22);x.fillStyle='#f8f2e2';x.fill();x.lineWidth=3;x.strokeStyle=GD;x.stroke();
+    T(label,W-140,Y+80,`500 40px ${N}`,G,'right','rtl');T(String(val||''),140,Y+88,`bold 66px ${N}`,'#111','left','ltr')};
+  box(620,'رقم الطالب',s.number);box(780,'الرمز السري',s.pin);
+  T('ادخل إلى الرابط التالي، واكتب رقم الطالب والرمز السري',W/2,985,`34px ${N}`,'#333');
+  x.font=`500 32px ${N}`;x.direction='ltr';const ul=wrapLines(x,siteUrl(),860,true).slice(0,3);y=1045;ul.forEach(l=>{T(l,W/2,y,`500 32px ${N}`,'#1d4a38','center','ltr');y+=44});
+  const ft=cardFooter();if(ft){x.strokeStyle=GD;x.lineWidth=2;x.beginPath();x.moveTo(260,1200);x.lineTo(W-260,1200);x.stroke();T(ft,W/2,1252,`30px ${N}`,'#6b5a3a')}
+  return c}
+const canvasBlob=c=>new Promise((res,rej)=>{try{c.toBlob(b=>b?res(b):rej(new Error('تعذّر حفظ الصورة')),'image/png')}catch(e){rej(e)}});
+async function copyText(t){try{if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(t);return true}}catch(e){}
+  const a=document.createElement('textarea');a.value=t;a.setAttribute('readonly','');a.style.cssText='position:fixed;top:0;left:0;opacity:0';document.body.appendChild(a);a.select();let ok=false;try{ok=document.execCommand('copy')}catch(e){}a.remove();return ok}
+const newPinLike=old=>{const n=Math.max(4,Math.min(8,String(old||'').length||4));let p=String(1+Math.floor(Math.random()*9));while(p.length<n)p+=Math.floor(Math.random()*10);return p};
+async function cardModal(s,onChange){if(!s)return;await cardFonts();
+  const paint=m=>{const c=drawCard(s),im=$('#cImg',m),tx=$('#cTxt',m);tx.value=cardText(s);
+    if(c){try{im.src=c.toDataURL('image/png');im.hidden=false}catch(e){im.hidden=true}}else{im.hidden=true;$('#cNo',m).hidden=false}};
+  modal({title:'بطاقة دخول: '+esc(s.full_name),wide:true,noFocus:true,
+    body:`<div style="text-align:center"><img id="cImg" alt="بطاقة الدخول" style="max-width:min(100%,420px);border-radius:12px;box-shadow:0 4px 18px rgba(0,0,0,.15)"><div id="cNo" class="note" hidden>متصفحك لا يرسم الصورة، لكن يمكنك نسخ النص.</div></div>
+      <label class="fld" style="margin-top:10px"><span>نص البطاقة</span><textarea id="cTxt" readonly style="min-height:190px"></textarea></label>`,
+    onOpen:paint,
+    buttons:[{label:'⬇️ تنزيل صورة',cls:'pri',onClick:async()=>{const c=drawCard(s);if(!c){toast('متصفحك لا يرسم الصورة','err');return false}download(await canvasBlob(c),`بطاقة ${safeName(s.full_name)}.png`);toast('نُزّلت الصورة ✓');return false}},
+      {label:'📋 نسخ النص',onClick:async()=>{toast(await copyText(cardText(s))?'نُسخ النص ✓':'لم أستطع النسخ، حدّد النص وانسخه يدوياً',undefined);return false}},
+      {label:'🔄 رمز سري جديد',onClick:async m=>{if(!await confirmBox(`توليد رمز سري جديد لـ <b>${esc(s.full_name)}</b>؟ يبطل رمزه الحالي (${esc(s.pin)}) في الدخول القادم.`,'توليد','pri'))return false;
+        const pin=newPinLike(s.pin);await API.saveStudent({...s,pin});s.pin=pin;paint(m);onChange&&onChange();toast('تغيّر الرمز السري ✓');return false}},
+      {label:'إغلاق'}]})}
+async function cardsZip(list,btn){if(!list.length){toast('لا طلاب','err');return}await cardFonts();btn.disabled=true;const old=btn.textContent;
+  try{await loadScript(CDN.jszip);const zip=new window.JSZip(),used=new Set();
+    for(let i=0;i<list.length;i++){btn.textContent=`${i+1} / ${list.length}`;const c=drawCard(list[i]);if(!c)throw new Error('متصفحك لا يرسم الصور');
+      let n=`${safeName(list[i].full_name)} - ${list[i].number}.png`;while(used.has(n))n='_'+n;used.add(n);zip.file(n,await canvasBlob(c))}
+    zip.file('بطاقات الدخول.txt','﻿'+list.map(cardText).join('\n\n------------------\n\n'));
+    download(await zip.generateAsync({type:'blob'}),'بطاقات الدخول.zip');toast(`جُهّزت ${list.length} بطاقة ✓`)}
+  catch(err){toast(errMsg(err),'err')}finally{btn.disabled=false;btn.textContent=old}}
+
+/* ---------- حسابات المدربين (للمشرف) ---------- */
+const genPass=()=>{const a='abcdefghjkmnpqrstuvwxyz23456789';let p='';const r=crypto.getRandomValues(new Uint8Array(10));r.forEach(b=>p+=a[b%a.length]);return p};
+async function trainersBox(el){const box=$('#trList',el);let list=[];
+  const draw=()=>{box.innerHTML=list.length?`<table class="tbl"><tr><th>الاسم</th><th>اسم الدخول</th><th>الاختصاصات</th><th>الحالة</th><th>آخر دخول</th><th></th></tr>${list.map(t=>`<tr${t.active?'':' style="opacity:.55"'}><td>${esc(t.full_name)}</td><td class="ltr">${esc(t.login)}</td>
+    <td>${t.specialties&&t.specialties.length?esc(t.specialties.join('، ')):'كل الاختصاصات'}</td><td><span class="badge ${t.active?'b-ok':''}">${t.active?'فعّال':'موقوف'}</span></td><td class="small">${t.last_sign_in_at?esc(fmtDT(t.last_sign_in_at)):'—'}</td>
+    <td><div class="row" style="gap:4px;flex-wrap:nowrap"><button class="btn sm" data-ted="${t.user_id}">تعديل</button><button class="btn sm danger" data-tdl="${t.user_id}">حذف</button></div></td></tr>`).join('')}</table>`
+    :'<div class="empty">لا مدربين بعد. اضغط «＋ مدرب» لإنشاء حساب.</div>'};
+  const load=async()=>{try{list=await API.trainers()||[];draw()}catch(err){box.innerHTML=`<div class="note red">${esc(errMsg(err))}${/ex_trainers|function|schema cache/i.test(err.message||'')?'<br>شغّل ملف exam_platform.sql الجديد في Supabase أولاً.':''}</div>`}};
+  const form=t=>{const specs=[...new Set([...specList(),...(t?t.specialties||[]:[])])];
+    modal({title:t?'تعديل مدرب':'مدرب جديد',body:`<form class="form">
+      <label class="fld full"><span>الاسم (يظهر في التصحيح)</span><input type="text" name="name" value="${esc(t?t.full_name:'')}" required></label>
+      <label class="fld"><span>اسم الدخول (بالإنجليزية)</span><input type="text" name="login" class="ltr" value="${esc(t?t.login:'')}" ${t?'readonly':''} placeholder="مثلاً: rana" autocapitalize="none" spellcheck="false"></label>
+      <label class="fld"><span>${t?'كلمة سر جديدة (اتركها فارغة لتبقى)':'كلمة السر (8 أحرف على الأقل)'}</span><div class="row" style="flex-wrap:nowrap"><input type="text" name="pw" class="ltr" value="${t?'':genPass()}" autocomplete="off"><button type="button" class="btn sm" data-gp>توليد</button></div></label>
+      <div class="fld full"><span>الاختصاصات التي يصحّحها (بلا تحديد = كل الاختصاصات)</span><div class="row">${specs.map(x=>`<label class="chk"><input type="checkbox" name="sp" value="${esc(x)}" ${t&&(t.specialties||[]).includes(x)?'checked':''}> ${esc(x)}</label>`).join('')}</div></div>
+      <label class="chk fld"><input type="checkbox" name="active" ${!t||t.active?'checked':''}> الحساب فعّال</label></form>`,
+      onOpen:m=>{$('[data-gp]',m).onclick=()=>{$('[name=pw]',m).value=genPass()}},
+      buttons:[{label:'حفظ',cls:'pri',onClick:async m=>{const f=$('form',m),E=f.elements,v={user_id:t?t.user_id:null,login:E.login.value.trim().toLowerCase(),name:E.name.value.trim(),password:E.pw.value.trim(),
+          specialties:[...f.querySelectorAll('[name=sp]:checked')].map(x=>x.value),active:E.active.checked};
+        if(!v.name){toast('اكتب اسم المدرب','err');return false}if(!t&&!/^[a-z0-9._@+-]{3,60}$/.test(v.login)){toast('اسم الدخول بالإنجليزية: 3 أحرف على الأقل، بلا مسافات','err');return false}
+        if((!t||v.password)&&v.password.length<8){toast('كلمة السر 8 أحرف على الأقل','err');return false}
+        await API.saveTrainer(v);await load();
+        if(!t||v.password){const txt=`${SETTINGS.title||'منصة الاختبارات'}: حساب المدرب\nالرابط: ${siteUrl()}#/admin\nاسم الدخول: ${t?t.login:v.login}\nكلمة السر: ${v.password}`;
+          setTimeout(()=>modal({title:'بيانات دخول المدرب',body:`<p>أرسل هذه البيانات للمدرب. لن تظهر كلمة السر مرة أخرى.</p><textarea readonly style="min-height:130px" class="ltr">${esc(txt)}</textarea>`,
+            buttons:[{label:'📋 نسخ',cls:'pri',onClick:async()=>{toast(await copyText(txt)?'نُسخ ✓':'انسخ النص يدوياً');return false}},{label:'تم'}],noFocus:true}),50)}
+        else toast('حُفظ ✓')}},{label:'إلغاء'}]})};
+  $('#addT',el).onclick=()=>form(null);
+  box.addEventListener('click',async e=>{const ed=e.target.closest('[data-ted]');if(ed){form(list.find(t=>t.user_id===ed.dataset.ted));return}
+    const dl=e.target.closest('[data-tdl]');if(!dl)return;const t=list.find(x=>x.user_id===dl.dataset.tdl);
+    if(!await confirmBox(`حذف حساب المدرب <b>${esc(t.full_name)}</b>؟ تبقى العلامات التي وضعها.`,'حذف','danger solid'))return;
+    try{await API.deleteTrainer(t.user_id);toast('حُذف المدرب');load()}catch(err){toast(errMsg(err),'err')}});
+  load()}
 
 /* =====================================================================
    ملف PDF لصور كل طالب (يُبنى في متصفح المشرف)
