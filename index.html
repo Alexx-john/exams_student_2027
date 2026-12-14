@@ -219,6 +219,7 @@ footer .d{color:var(--gold);margin:0 10px}
    ===================================================================== */
 const SUPABASE_URL = 'https://ynjdyrsakyccimfhiowr.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_fOKVsZBIFcg4O1YEe7UPVg_bOjcLc3k';
+
 (function(){
 'use strict';
 const BUCKET='exam-photos', TOKEN_KEY='exams.student.token', MAX_PHOTOS=15;
@@ -429,7 +430,9 @@ async function homeView(){const gen=curGen();const h=await API.home();if(gen!==c
       else{st='<span class="badge b-ok">متاح الآن</span>';act=`<button class="btn pri" data-start="${e.id}">ابدأ الاختبار</button>`}}
     else if(a.status==='started'){st=`<span class="badge b-gold">جارٍ${a.deadline?' · ينتهي '+esc(fmtT(a.deadline)):''}</span>`;act=`<a class="btn pri" href="#/exam/${e.id}">متابعة الاختبار</a>`}
     else{st=`<span class="badge b-ok">سُلِّم ${esc(fmtT(a.submitted_at))}</span>`;
-      if(a.graded)st+=` <span class="badge b-green">العلامة ${fN(a.score)} / ${fN(a.max_score)}</span>`;else st+=' <span class="badge">بانتظار التصحيح</span>';
+      if(a.graded)st+=` <span class="badge b-green">العلامة ${fN(a.score)} / ${fN(a.max_score)}</span>`;
+      else if(a.auto_score!=null)st+=` <span class="badge b-green">علامة الأجوبة النهائية ${fN(a.auto_score)} / ${fN(a.auto_max)}</span>${e.photos?' <span class="badge">صور الحل بانتظار التصحيح</span>':''}`;
+      else st+=' <span class="badge">بانتظار التصحيح</span>';
       if(e.photos)st+=` <span class="badge">${a.photo_count} صورة</span>`;
       if(a.photos_open)act=`<a class="btn gold" href="#/exam/${e.id}">📷 رفع صور الحل${a.photos_until?' حتى '+esc(fmtT(a.photos_until)):''}</a>`;
       if(a.graded)act+=` <a class="btn pri" href="#/result/${a.id}">عرض النتيجة</a>`;
@@ -446,7 +449,7 @@ async function homeView(){const gen=curGen();const h=await API.home();if(gen!==c
   $$('[data-start]').forEach(b=>b.onclick=async()=>{const e=ex.find(x=>x.id===b.dataset.start);
     const to=e.open_to?Date.parse(e.open_to):null,endBy=e.timer_mode==='total'?nowMs()+e.minutes*60e3:null,cap=to&&endBy&&to<endBy;
     const ok=await modal({title:'بدء الاختبار: '+esc(e.title),body:`<div class="note">${e.timer_mode==='total'?`مدة الاختبار <b>${e.minutes} دقيقة</b>. يبدأ العد فور الدخول ولا يتوقف إن أغلقت الصفحة، ويُسلَّم الاختبار تلقائياً عند انتهاء الوقت.`:'الاختبار بلا مؤقت، ولا تنسَ التسليم عند الانتهاء.'}${cap||(!endBy&&to)?` تنتهي فترة الاختبار <b>${esc(fmtDT(e.open_to))}</b>.`:''}</div>
-      ${e.photos?`<p>📷 اكتب حلّك على الورق، ثم صوّر حلّ كل مسألة وارفعه من زرّ «صوّر حلّك» تحت المسألة أو من زرّ «📷 صور الحل» في الأعلى. يمكنك إكمال رفع الصور بعد التسليم خلال ${e.photo_grace_min} دقيقة.</p>`:''}`,
+      ${e.photos?`<p>📷 اكتب حلّك على الورق، ثم صوّر حلّ كل مسألة وارفعه من زرّ «صوّر حلّك» تحت المسألة أو من زرّ «📷 صور الحل» في الأعلى. يمكنك إكمال رفع الصور بعد التسليم خلال ${e.photo_grace_min} دقيقة.</p>`:''}${e.instant?'<p>🎯 تظهر لك علامة أجوبتك النهائية فور التسليم.</p>':''}`,
       buttons:[{label:'ابدأ الآن',cls:'pri',value:true},{label:'ليس الآن',value:false}],noFocus:true});
     if(ok)location.hash='#/exam/'+e.id});
   if(ex.some(e=>e.attempt&&e.attempt.status==='started'||(!e.attempt&&e.open_from&&Date.parse(e.open_from)>nowMs()))){const t=setTimeout(()=>{if(gen===curGen())route()},60e3);RUN_TIMERS.push(t)}}
@@ -485,7 +488,8 @@ function renderRun(){const R=RUN,e=R.exam,sub=R.att.status==='submitted';runBar(
   mathify(a);phDraw();const s2=$('#subBtn2');if(s2)s2.onclick=()=>askSubmit();
   window.onbeforeunload=()=>RUN&&RUN.att.status==='started'?'':undefined}
 function afterSubmitCard(){const R=RUN,miss=PH?PH.problems.map((p,i)=>i+1).filter(k=>!(PH.photos[k]||[]).length):[];
-  return `<div class="card" id="asc"><h3>✅ تم تسليم الاختبار${R.att.late?' <span class="badge b-red">بعد الوقت</span>':''}</h3>
+  const A=R.att,sc=A.auto_score!=null?`<div class="note ok" id="autoScore" style="font-size:1.15em">🎯 علامتك في الأجوبة النهائية: <b dir="ltr">${fN(A.auto_score)} / ${fN(A.auto_max)}</b>${A.auto_n?` · أجبت إجابة صحيحة عن ${fN(A.auto_right)} من ${fN(A.auto_n)}`:''}${PH?'<br><span class="small">يضع المدرّس العلامة النهائية بعد تصحيح صور حلّك.</span>':''}</div>`:'';
+  return `<div class="card" id="asc"><h3>✅ تم تسليم الاختبار${R.att.late?' <span class="badge b-red">بعد الوقت</span>':''}</h3>${sc}
    ${PH?(PH.open?`<div class="note">يمكنك رفع صور الحل وتعديلها حتى <b>${esc(fmtT(PH.until))}</b>${PH.until?' (باقي <b id="phLeft" dir="ltr"></b>)':''}. صوّر كل ورقة بوضوح وبإضاءة جيدة.</div>
      ${miss.length?`<div class="note red">مسائل بلا صور: ${miss.map(k=>esc(PH.problems[k-1].t||('المسألة '+k))).join('، ')}</div>`:'<div class="note ok">رُفعت صور لكل المسائل ✓</div>'}`
      :'<div class="note">انتهت مهلة رفع الصور.</div>'):''}
@@ -493,6 +497,8 @@ function afterSubmitCard(){const R=RUN,miss=PH?PH.problems.map((p,i)=>i+1).filte
 function initFrame(){const R=RUN;if(!R||!R.frame)return;
   if(R.dl){const el=(nowMs()-R.started)/1000,lim=Math.max(1,(R.dl-R.started)/1000);postFrame({type:'olymp-init',elapsed:el,limitSec:lim})}
   photosToFrame()}
+function scoreToFrame(){const R=RUN;if(!R||!R.frame||R.att.status!=='submitted'||R.att.auto_score==null)return;
+  postFrame({type:'olymp-score',score:R.att.auto_score,max:R.att.auto_max,right:R.att.auto_right,n:R.att.auto_n})}
 function photosToFrame(){if(!RUN||!RUN.frame)return;
   postFrame({type:'olymp-photos',enabled:!!PH,open:!!(PH&&PH.open),counts:PH?Object.fromEntries(Object.entries(PH.photos||{}).map(([k,v])=>[k,(v||[]).length])):{}})}
 window.addEventListener('message',e=>{const R=RUN;if(!R||!R.frame||e.source!==R.frame.contentWindow)return;const d=e.data||{};
@@ -512,7 +518,7 @@ function tick(){const R=RUN;if(!R)return;const now=nowMs(),tm=$('#tm'),bar=$('#b
       if(left<=0){PH.open=false;phDraw();refreshAttempt()}}
     else if(tm)tm.textContent=''}}
 async function refreshAttempt(){const R=RUN;if(!R)return;try{const r=await API.attempt(R.att.id);if(RUN!==R)return;R.att={...R.att,...r.attempt};
-  if(PH){PH.photos=r.attempt.photos||{};PH.open=!!r.attempt.photos_open;PH.until=r.attempt.photos_until}const t=$('#runTop');if(t)t.innerHTML=afterSubmitCard();runBar();phDraw()}catch(e){console.error(e)}}
+  if(PH){PH.photos=r.attempt.photos||{};PH.open=!!r.attempt.photos_open;PH.until=r.attempt.photos_until}const t=$('#runTop');if(t)t.innerHTML=afterSubmitCard();runBar();phDraw();scoreToFrame()}catch(e){console.error(e)}}
 async function askSubmit(){const R=RUN;if(!R||R.att.status!=='started')return;
   const miss=PH?PH.problems.map((p,i)=>i+1).filter(k=>!(PH.photos[k]||[]).length):[];
   const ok=await confirmBox(`تسليم «${esc(R.exam.title)}»؟ لا يمكن تعديل الإجابات بعد التسليم.${PH?`<br><br>${miss.length?`<b style="color:var(--red)">مسائل بلا صور: ${miss.join('، ')}</b><br>`:''}يمكنك إكمال رفع الصور بعد التسليم خلال ${R.exam.photo_grace_min} دقيقة.`:''}`,'تسليم الآن','pri');
@@ -528,7 +534,7 @@ async function doSubmit(score,max,details,fromFile,tries){const R=RUN;if(!R)retu
     R.att={...R.att,...r.attempt};window.onbeforeunload=null;
     if(PH){PH.open=!!r.attempt.photos_open;PH.until=r.attempt.photos_until;PH.photos=r.attempt.photos||PH.photos}
     toast('تم تسليم الاختبار ✓');
-    if(R.exam.kind==='html'){runBar();const t=$('#runTop');t.innerHTML=afterSubmitCard();const f=$('#xf');if(f)f.style.height='calc(100vh - 230px)';photosToFrame();if(PH&&PH.open&&PH.problems.some((p,i)=>!(PH.photos[i+1]||[]).length))openDrawer()}
+    if(R.exam.kind==='html'){runBar();const t=$('#runTop');t.innerHTML=afterSubmitCard();const f=$('#xf');if(f)f.style.height='calc(100vh - 230px)';photosToFrame();scoreToFrame();if(PH&&PH.open&&PH.problems.some((p,i)=>!(PH.photos[i+1]||[]).length))openDrawer()}
     else renderRun();window.scrollTo(0,0)}
   catch(e){R.submitting=false;if(RUN!==R)return;if(tries<3&&!/انتهت الجلسة|غير موجودة/.test(e.message||'')){setTimeout(()=>doSubmit(score,max,details,fromFile,tries+1),2000*(tries+1));return}
     toast('تعذّر التسليم: '+errMsg(e),'err');
@@ -676,6 +682,14 @@ async function cleanupFolders(list){const paths=new Set();
   if(paths.size)await API.removeFiles([...paths])}
 
 /* ---------- محرّر الاختبار ---------- */
+// مفتاح الأجوبة النهائية داخل ملف HTML: وسم script من نوع application/json ومعرّفه olymp-answer-key، مثل {"1":{"a":1012,"p":10},...}
+// يُنزع من الملف قبل الحفظ ويُحفظ في عمود answer_key فقط، فلا يصل إلى متصفح الطالب، وتُحسب العلامة على الخادم.
+const KEY_RE=/<script\b[^>]*\bid\s*=\s*["']olymp-answer-key["'][^>]*>([\s\S]*?)<\/script>[ \t]*\n?/i;
+function splitKey(html){html=String(html||'');const m=KEY_RE.exec(html);if(!m)return null;let k;try{k=JSON.parse(m[1])}catch(e){return null}
+  if(!k||typeof k!=='object'||Array.isArray(k))return null;const key={};
+  for(const [q,v] of Object.entries(k)){if(!/^[\w-]{1,20}$/.test(q)||!v||typeof v!=='object')continue;const a=+v.a,p=v.p==null?1:+v.p;if(v.a===''||v.a==null||!isFinite(a)||!isFinite(p))continue;key[q]={a,p}}
+  return Object.keys(key).length?{html:html.replace(KEY_RE,''),key}:null}
+const keyCount=k=>k&&typeof k==='object'?Object.keys(k).length:0;
 function detectProblems(txt,maxScore){txt=String(txt||'');
   const labels=[...txt.matchAll(/<section\b[^>]*class="[^"]*\bproblem\b[^"]*"[^>]*>/gi)].map((m,i)=>{const a=/aria-label="([^"]*)"/i.exec(m[0]);return a?a[1].trim():'المسألة '+(i+1)});
   const qs=[...txt.matchAll(/\{[^{}]*?\blabel\s*:\s*(['"])(.*?)\1[^{}]*?\bpoints\s*:\s*([\d.]+)[^{}]*\}/g)].map((m,i)=>({i:i+1,label:m[2],pts:+m[3]}));
@@ -688,7 +702,7 @@ function detectProblems(txt,maxScore){txt=String(txt||'');
 async function examEditor(id){const gen=curGen();adminBar('exams');let d;
   if(id){view('<div class="loading"><span class="spin"></span></div>');d=await API.getExam(id);if(gen!==curGen())return}
   else d={id:uuid(),_new:true,review_mode:'submit',title:'',specialty:'',description:'',status:'draft',open_from:null,open_to:null,timer_mode:'total',minutes:60,photos:true,photo_grace_min:15,show_results:true,kind:'problems',html:'',html_name:'',problems:[{t:'المسألة 1',max:10,text:'',imgs:[],sol:''}]};
-  d.problems=Array.isArray(d.problems)?d.problems:[];d.review_mode=d.review_mode||'submit';
+  d.problems=Array.isArray(d.problems)?d.problems:[];d.review_mode=d.review_mode||'submit';if(d.instant_score==null)d.instant_score=true;if(!d.answer_key||typeof d.answer_key!=='object')d.answer_key={};
   const specOpts=v=>`<option value="">كل الاختصاصات</option>${[...new Set([...specList(),...(v?[v]:[])])].map(s=>`<option ${s===v?'selected':''}>${esc(s)}</option>`).join('')}`;
   const tot=()=>d.problems.reduce((a,p)=>a+(+p.max||0),0);
   const el=view(`<div class="spread"><h2 class="ttl ruqaa">${d._new?'اختبار جديد':'تعديل الاختبار'}</h2><div class="row">${d._new?'':`<a class="btn" href="#/admin/results/${d.id}">النتائج</a>`}<a class="btn" href="#/admin">رجوع</a></div></div>
@@ -715,8 +729,10 @@ async function examEditor(id){const gen=curGen();adminBar('exams');let d;
   const drawHtml=()=>{const h=$('#htmlBox',el);if(d.kind!=='html'){h.innerHTML='';return}const bridge=/olymp-exam-result/.test(d.html),btns=/olymp-photos-open/.test(d.html);
     h.innerHTML=`<div class="row"><label class="btn gold">📄 ${d.html?'استبدال الملف':'رفع ملف الاختبار (.html)'}<input type="file" accept=".html,.htm,text/html" id="hf" hidden></label>${d.html?`<span class="badge">${esc(d.html_name||'ملف')} · ${Math.round(d.html.length/1024)} KB</span><button class="btn sm" id="hpv">معاينة الملف</button><button class="btn sm" id="hdet">اكتشاف المسائل من الملف</button>`:''}</div>
      ${d.html?`<div class="note ${bridge?'ok':''}">${bridge?'✓ الملف يرسل علامة التصحيح الآلي إلى المنصة، وتُحفظ للاستئناس عند التصحيح.':'ℹ️ الملف لا يرسل علامة إلى المنصة. يعمل الاختبار عادياً، وتضع العلامة بالتصحيح اليدوي.'}${d.photos?(btns?' ويعرض زرّ «صوّر حلّك» داخل كل مسألة.':' ويرفع الطالب صوره من زرّ «📷 صور الحل» في الأعلى.'):''}</div>`:''}
+     ${d.html&&(splitKey(d.html)||keyCount(d.answer_key))?`<div class="note ok">🔒 في الملف مفتاح الأجوبة النهائية لـ ${nProb(keyCount((splitKey(d.html)||{}).key||d.answer_key))}. يُحفظ في قاعدة البيانات فقط ويُحذف من الملف الذي يصل إلى الطالب، وتُحسب العلامة على الخادم.</div>
+       <label class="chk"><input type="checkbox" data-f="instant_score" ${d.instant_score?'checked':''}> 🎯 يرى الطالب علامة أجوبته النهائية فور التسليم</label>`:''}
      <div class="muted small">الملف يعمل كما هو داخل المنصة، والمؤقت فيه يتبع مدة الاختبار هنا. حدّد تحت المسائل وعلامة كل منها، فعليها يُبنى رفع الصور والتصحيح.</div>`;
-    $('#hf',h).onchange=async ev=>{const f=ev.target.files[0];if(!f)return;const txt=await f.text();d.html=txt;d.html_name=f.name;const ps=detectProblems(txt,100);if(ps.length){d.problems=ps.map(p=>({...p,text:'',imgs:[],sol:''}));toast(`وُجدت في الملف ${nProb(ps.length)} ✓`)}if(!d.title){const m=/<title>([^<]*)<\/title>/i.exec(txt);if(m){d.title=m[1].split('—')[0].trim();$('[data-f=title]',el).value=d.title}}drawHtml();drawProbs()};
+    $('#hf',h).onchange=async ev=>{const f=ev.target.files[0];if(!f)return;const txt=await f.text();d.html=txt;d.html_name=f.name;d.answer_key={};const ps=detectProblems(txt,100);if(ps.length){d.problems=ps.map(p=>({...p,text:'',imgs:[],sol:''}));toast(`وُجدت في الملف ${nProb(ps.length)} ✓`)}if(!d.title){const m=/<title>([^<]*)<\/title>/i.exec(txt);if(m){d.title=m[1].split('—')[0].trim();$('[data-f=title]',el).value=d.title}}drawHtml();drawProbs()};
     const pv=$('#hpv',h);if(pv)pv.onclick=()=>modal({title:'معاينة ملف الاختبار',wide:true,body:'<iframe class="pv" sandbox="allow-scripts allow-forms allow-modals"></iframe>',onOpen:m=>{$('iframe',m).srcdoc=d.html}});
     const dt=$('#hdet',h);if(dt)dt.onclick=()=>{const ps=detectProblems(d.html,tot()||100);if(!ps.length){toast('لم أجد مسائل في الملف. أضفها يدوياً.','err');return}d.problems=ps.map(p=>({...p,text:'',imgs:[],sol:''}));drawProbs();toast(`وُجدت ${ps.length} مسائل ✓`)}};
   const drawProbs=()=>{const h=$('#probBox',el),full=d.kind==='problems';
@@ -755,8 +771,16 @@ async function examEditor(id){const gen=curGen();adminBar('exams');let d;
       timer_mode:d.timer_mode,minutes:Math.max(1,Math.min(1440,Math.round(+d.minutes||60))),photos:!!d.photos,photo_grace_min:Math.max(0,Math.min(1440,Math.round(+d.photo_grace_min||0))),
       show_results:!!d.show_results,review_mode:d.review_mode||'submit',kind:d.kind,html:d.kind==='html'?d.html:'',html_name:d.kind==='html'?d.html_name:'',
       problems:d.problems.map(p=>({t:(p.t||'').trim(),max:+p.max,...(d.kind==='problems'?{text:p.text||'',imgs:p.imgs||[],sol:p.sol||''}:{})}))};
+    const sp=d.kind==='html'?splitKey(d.html):null;
+    row.answer_key=d.kind==='html'?(sp?sp.key:d.answer_key||{}):{};row.instant_score=!!d.instant_score;if(sp)row.html=sp.html;
     const size=JSON.stringify(row).length;if(size>4e6){toast('الاختبار كبير جداً (الصور كثيرة أو كبيرة). قلّل الصور.','err');return}
-    b.disabled=true;try{await API.saveExam(row);toast('حُفظ الاختبار ✓');location.hash='#/admin/results/'+row.id}catch(err){toast(errMsg(err),'err')}finally{b.disabled=false}};
+    b.disabled=true;try{
+      try{await API.saveExam(row);toast('حُفظ الاختبار ✓')}
+      catch(err){if(!/answer_key|instant_score/.test((err&&err.message)||''))throw err;
+        // قاعدة البيانات لم تُحدَّث بعد: احفظ الملف كما هو (يصحّح نفسه في المتصفح) ونبّه المشرف
+        const old={...row,html:d.kind==='html'?d.html:''};delete old.answer_key;delete old.instant_score;await API.saveExam(old);
+        toast('حُفظ الاختبار، لكن قاعدة البيانات قديمة: شغّل ملف exam_platform.sql الجديد في Supabase ثم احفظ الاختبار مرة ثانية ليُخفى مفتاح الأجوبة عن الطالب','err')}
+      location.hash='#/admin/results/'+row.id}catch(err){toast(errMsg(err),'err')}finally{b.disabled=false}};
   syncVis();drawHtml();drawProbs()}
 
 /* ---------- النتائج ---------- */
