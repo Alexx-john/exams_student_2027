@@ -176,7 +176,29 @@ body.exam-mode footer{display:none}
 .preview-ribbon{background:#7c231d;color:#fff;text-align:center;font-size:14px;padding:5px 10px}
 footer{margin-top:24px;background:var(--green);color:var(--gold-l);text-align:center;padding:12px 10px;font-weight:700;font-size:15px;border-top:3px solid var(--gold)}
 footer .d{color:var(--gold);margin:0 10px}
+/* تحديث 15-12-2026: التقرير، الحلول، لوحة النتائج، الموبايل */
+.ansbox{background:#f4f9f5;border:1px solid #cfe3d6;border-radius:10px;padding:8px 12px;margin:8px 0;line-height:1.9}
+.problem .ansbox{margin:8px 16px}
+.ansbox input{width:180px;max-width:100%;font-size:18px;font-weight:700;text-align:center;margin-inline-start:6px}
+.ansbox small{display:block;margin-top:2px}
+.sol{background:#f4f9f5;border-inline-start:4px solid var(--green);border-radius:10px;padding:6px 12px;margin:10px 16px}
+.sol h4{margin:4px 0;color:var(--green)}
+img.solimg{max-width:100%;height:auto;display:block;margin:8px auto;border-radius:8px;border:1px solid var(--line)}
+.tbl tr.wrong td{background:#fbeceb}
+.tbl td.ans{direction:ltr;text-align:right;font-weight:700;unicode-bidi:plaintext}
+.files{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.board img{display:block;max-width:100%;height:auto;margin:6px auto;border-radius:10px;box-shadow:var(--shadow)}
+.keyt input{width:100%;min-width:70px}
+.problem,.stmt,.note{overflow-wrap:anywhere}
+.stmt img,.problem img{max-width:100%;height:auto}
+.stmt .katex-display,.sol .katex-display{overflow-x:auto;overflow-y:hidden;padding:2px 0}
 @media(max-width:700px){
+  .tbl{font-size:14px}
+  .stmt{padding:10px 12px 4px}
+  .problem .ansbox,.sol{margin-inline:10px}
+  body.exam-mode .bar .in{gap:6px;padding:4px 8px;min-height:44px}
+  body.exam-mode .bar .xtitle{font-size:14px}
+  body.exam-mode .bar .btn.sm{padding:4px 9px}
   .banner{grid-template-columns:1fr;justify-items:center;gap:8px;padding:14px 12px}
   .mapwrap{display:none}
   .brand img{height:80px}
@@ -219,6 +241,7 @@ footer .d{color:var(--gold);margin:0 10px}
    ===================================================================== */
 const SUPABASE_URL = 'https://ynjdyrsakyccimfhiowr.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_fOKVsZBIFcg4O1YEe7UPVg_bOjcLc3k';
+
 (function(){
 'use strict';
 const BUCKET='exam-photos', TOKEN_KEY='exams.student.token', MAX_PHOTOS=15;
@@ -251,6 +274,7 @@ function errMsg(e){const m=(e&&(e.message||e.error_description||e.msg))||String(
   if(/duplicate key|23505|ex_students_number_uq/.test(m))return 'رقم الطالب مستخدم لطالب آخر';
   if(/Invalid login credentials/i.test(m))return 'اسم الدخول أو كلمة السر غير صحيحة';
   if(/row-level security|violates/i.test(m))return 'العملية غير مسموحة (ربما انتهت مهلة رفع الصور)';
+  if(/governorate|sol_mode|ex_files|ex_my_report|ex_my_file|ex_set_my_governorate|ex_staff_file/.test(m))return 'قاعدة البيانات تحتاج التحديث: شغّل ملف exam_platform.sql الجديد في Supabase ثم أعد المحاولة. ('+m+')';
   return m}
 function toast(msg,type){const t=document.createElement('div');t.className='toast'+(type==='err'?' err':'');t.textContent=msg;$('#toasts').appendChild(t);setTimeout(()=>t.remove(),type==='err'?6500:3500)}
 function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},4000)}
@@ -296,6 +320,9 @@ function realApi(){
     progress:(aid,s,m,d)=>rpc('ex_save_progress',T({p_attempt:aid,p_score:s,p_max:m,p_details:d||{}})),
     submit:(aid,s,m,d)=>rpc('ex_submit',T({p_attempt:aid,p_score:s,p_max:m,p_details:d||{}})),
     attempt:aid=>rpc('ex_my_attempt',T({p_attempt:aid})),
+    report:id=>rpc('ex_my_report',T({p_exam:id})),
+    myFile:(ex,f)=>rpc('ex_my_file',T({p_exam:ex,p_file:f})),
+    setGov:g=>rpc('ex_set_my_governorate',T({p_gov:g})),
     addPhoto:(aid,k,path,size)=>rpc('ex_add_photo',T({p_attempt:aid,p_problem:k,p_path:path,p_size:size})),
     removePhoto:(aid,path)=>rpc('ex_remove_photo',T({p_attempt:aid,p_path:path})),
     upload:async(path,blob)=>{const {error}=await sb.storage.from(BUCKET).upload(path,blob,{contentType:'image/jpeg',upsert:false,cacheControl:'3600'});if(error)throw fail(error)},
@@ -315,6 +342,11 @@ function realApi(){
     saveExam:async e=>{const row={...e,updated_at:new Date().toISOString()};delete row.created_at;return q(sb.from('ex_exams').upsert(row).select('id').single())},
     deleteExam:id=>q(sb.from('ex_exams').delete().eq('id',id)),
     results:id=>rpc('ex_admin_results',{p_exam:id}),
+    staffFiles:id=>rpc('ex_staff_files',{p_exam:id}),
+    staffFile:id=>rpc('ex_staff_file',{p_file:id}),
+    examFiles:(id,withData)=>q(sb.from('ex_files').select(withData?'*':'id,exam_id,name,mime,size,sort,created_at').eq('exam_id',id).order('sort').order('created_at')),
+    addFile:f=>q(sb.from('ex_files').insert(f).select('id').single()),
+    deleteFile:id=>q(sb.from('ex_files').delete().eq('id',id)),
     grade:(aid,review)=>rpc('ex_grade',{p_attempt:aid,p_review:review}),
     setRot:(aid,rot)=>rpc('ex_set_rot',{p_attempt:aid,p_rot:rot}),
     trainers:()=>rpc('ex_trainers'),
@@ -391,6 +423,7 @@ async function route(){const gen=++ROUTE_GEN;stopRun();examMode(false);closeDraw
     if(parts[0]==='exam'&&parts[1])return await runExam(parts[1]);
     if(parts[0]==='result'&&parts[1])return await resultView(parts[1]);
     if(parts[0]==='review'&&parts[1])return await reviewView(parts[1]);
+    if(parts[0]==='report'&&parts[1])return await reportView(parts[1]);
     return await homeView();
   }catch(e){if(gen!==ROUTE_GEN)return;handleErr(e)}}
 const curGen=()=>ROUTE_GEN;
@@ -435,16 +468,17 @@ async function homeView(){const gen=curGen();const h=await API.home();if(gen!==c
       if(e.photos)st+=` <span class="badge">${a.photo_count} صورة</span>`;
       if(a.photos_open)act=`<a class="btn gold" href="#/exam/${e.id}">📷 رفع صور الحل${a.photos_until?' حتى '+esc(fmtT(a.photos_until)):''}</a>`;
       if(a.graded)act+=` <a class="btn pri" href="#/result/${a.id}">عرض النتيجة</a>`;
+      act+=` <a class="btn gold" href="#/report/${e.id}">📋 تقريري</a>`;
       if(a.can_review)act+=` <a class="btn" href="#/review/${e.id}">📖 مراجعة الأسئلة</a>`;
       else if(e.review_mode==='end')act+=` <span class="muted small">تُتاح مراجعة الأسئلة بعد انتهاء موعد الاختبار${e.open_to?' '+esc(fmtDT(e.open_to)):''}</span>`}
     return `<div class="card"><div class="spread"><h3>${esc(e.title)}</h3>${e.specialty?`<span class="badge b-gold">${esc(e.specialty)}</span>`:''}</div>
       <div class="muted">${esc(examInfo(e))}</div>${e.description?`<div class="small" style="margin-top:6px">${richText(e.description)}</div>`:''}
       ${e.photos&&!a?'<div class="muted small" style="margin-top:4px">📷 جهّز ورقاً وقلماً: ستصوّر حلّك لكل مسألة وترفعه، ويصحّحه المدرّس.</div>':''}
       <div class="row" style="margin-top:10px">${st}</div><div class="row" style="margin-top:10px">${act}</div></div>`};
-  view(`<h2 class="ttl ruqaa">اختباراتي</h2><div class="muted">الطالب ${esc(h.student.full_name)} · رقم ${esc(h.student.number)}${h.student.specialty?' · '+esc(h.student.specialty):''}</div>
+  view(`<h2 class="ttl ruqaa">اختباراتي</h2><div class="muted">الطالب ${esc(h.student.full_name)} · رقم ${esc(h.student.number)}${h.student.specialty?' · '+esc(h.student.specialty):''}${h.student.governorate?' · '+esc(h.student.governorate):''}</div>${govCard(h.student)}
     ${ex.length?`<div class="grid" style="margin-top:12px">${ex.map(card).join('')}</div>`:'<div class="card empty">لا توجد اختبارات متاحة لك الآن.</div>'}
     <div class="row" style="margin-top:14px"><button class="btn sm" id="rf">↻ تحديث</button></div>`);
-  $('#rf').onclick=()=>route();
+  $('#rf').onclick=()=>route();govBind();
   $$('[data-start]').forEach(b=>b.onclick=async()=>{const e=ex.find(x=>x.id===b.dataset.start);
     const to=e.open_to?Date.parse(e.open_to):null,endBy=e.timer_mode==='total'?nowMs()+e.minutes*60e3:null,cap=to&&endBy&&to<endBy;
     const ok=await modal({title:'بدء الاختبار: '+esc(e.title),body:`<div class="note">${e.timer_mode==='total'?`مدة الاختبار <b>${e.minutes} دقيقة</b>. يبدأ العد فور الدخول ولا يتوقف إن أغلقت الصفحة، ويُسلَّم الاختبار تلقائياً عند انتهاء الوقت.`:'الاختبار بلا مؤقت، ولا تنسَ التسليم عند الانتهاء.'}${cap||(!endBy&&to)?` تنتهي فترة الاختبار <b>${esc(fmtDT(e.open_to))}</b>.`:''}</div>
@@ -462,7 +496,7 @@ function postFrame(msg){const f=RUN&&RUN.frame;if(f&&f.contentWindow){try{f.cont
 async function runExam(examId){const gen=curGen();view('<div class="loading"><span class="spin"></span> جارٍ فتح الاختبار…</div>');
   const r=await API.start(examId);if(gen!==curGen())return;
   const e=r.exam,a=r.attempt,probs=e.problems&&e.problems.length?e.problems:[{t:'صور الحل',max:null}];
-  RUN={exam:e,att:a,content:e.content||[],dl:a.deadline?Date.parse(a.deadline):null,started:Date.parse(a.started_at),frame:null,bridge:/olymp-exam-result/.test(e.html||''),lastProg:null,progAt:0};
+  RUN={exam:e,att:a,ans:a.answers||{},content:e.content||[],dl:a.deadline?Date.parse(a.deadline):null,started:Date.parse(a.started_at),frame:null,bridge:/olymp-exam-result/.test(e.html||''),lastProg:null,progAt:0};
   PH=e.photos?{aid:a.id,ukey:a.upload_key,problems:probs,photos:a.photos||{},open:!!a.photos_open,until:a.photos_until,up:{}}:null;
   examMode(true);renderRun();RUN.tick=setInterval(tick,500);tick()}
 function runBar(){const R=RUN,sub=R.att.status==='submitted';
@@ -474,13 +508,14 @@ function runBar(){const R=RUN,sub=R.att.status==='submitted';
 function renderRun(){const R=RUN,e=R.exam,sub=R.att.status==='submitted';runBar();
   const top=sub?afterSubmitCard():'';
   if(e.kind==='html'&&!sub){const a=view(`<div id="runTop"></div><iframe class="xf" id="xf" title="الاختبار" sandbox="allow-scripts allow-forms allow-modals allow-popups"></iframe>`);a.classList.add('flush');
-    const f=$('#xf');R.frame=f;f.addEventListener('load',()=>{initFrame()});f.srcdoc=e.html||'<p style="font-family:sans-serif;padding:20px">لا يوجد ملف اختبار</p>';
+    const f=$('#xf');R.frame=f;f.addEventListener('load',()=>{initFrame();sizeFrame()});sizeFrame();f.srcdoc=e.html?injectFit(e.html):'<p style="font-family:sans-serif;padding:20px">لا يوجد ملف اختبار</p>';
     window.onbeforeunload=()=>RUN&&RUN.att.status==='started'?'':undefined;return}
   if(e.kind==='html'&&sub){view(`<div id="runTop">${top}</div>${PH?`<div class="card"><h3>صور الحل</h3>${PH.problems.map((p,i)=>`<div class="phrow box" data-phrow="${i+1}"></div>`).join('')}</div>`:''}`);phDraw();return}
   const C=R.content.length?R.content:(e.problems||[]);
   const a=view(`<div id="runTop">${top}</div>${e.description&&!sub?`<div class="note">${richText(e.description)}</div>`:''}
     ${C.map((p,i)=>`<section class="problem" id="pb${i+1}"><div class="phead"><span class="num">${i+1}</span><b>${esc(p.t||('المسألة '+(i+1)))}</b>${p.max!=null&&p.max!==''?`<span class="marks">${fN(p.max)} درجة</span>`:''}</div>
       ${p.text||(p.imgs||[]).length?`<div class="stmt">${richText(p.text)}${(p.imgs||[]).map(u=>`<img src="${esc(u)}" alt="">`).join('')}</div>`:''}
+      ${p.ans?ansBoxHtml(String(i+1),sub):''}
       ${PH?`<div class="phrow" data-phrow="${i+1}"></div>`:''}</section>`).join('')}
     ${!C.length&&PH?`<div class="card">${PH.problems.map((p,i)=>`<div class="phrow box" data-phrow="${i+1}"></div>`).join('')}</div>`:''}
     ${sub?'':'<div class="row end" style="margin:20px 0"><button class="btn pri" id="subBtn2">تسليم الاختبار</button></div>'}`);
@@ -492,7 +527,7 @@ function afterSubmitCard(){const R=RUN,miss=PH?PH.problems.map((p,i)=>i+1).filte
    ${PH?(PH.open?`<div class="note">يمكنك رفع صور الحل وتعديلها حتى <b>${esc(fmtT(PH.until))}</b>${PH.until?' (باقي <b id="phLeft" dir="ltr"></b>)':''}. صوّر كل ورقة بوضوح وبإضاءة جيدة.</div>
      ${miss.length?`<div class="note red">مسائل بلا صور: ${miss.map(k=>esc(PH.problems[k-1].t||('المسألة '+k))).join('، ')}</div>`:'<div class="note ok">رُفعت صور لكل المسائل ✓</div>'}`
      :'<div class="note">انتهت مهلة رفع الصور.</div>'):''}
-   <div class="row">${PH&&RUN.exam.kind==='html'&&RUN.frame?'<button class="btn gold" data-opendrawer>📷 فتح صور الحل</button>':''}<a class="btn" href="#/">العودة إلى اختباراتي</a></div></div>`}
+   <div class="row">${PH&&RUN.exam.kind==='html'&&RUN.frame?'<button class="btn gold" data-opendrawer>📷 فتح صور الحل</button>':''}<a class="btn gold" href="#/report/${RUN.exam.id}">📋 تقريري</a><a class="btn" href="#/">العودة إلى اختباراتي</a></div></div>`}
 function initFrame(){const R=RUN;if(!R||!R.frame)return;
   if(R.dl){const el=(nowMs()-R.started)/1000,lim=Math.max(1,(R.dl-R.started)/1000);postFrame({type:'olymp-init',elapsed:el,limitSec:lim})}
   photosToFrame()}
@@ -528,12 +563,13 @@ function autoSubmit(){const R=RUN;toast('انتهى الوقت، يُسلَّم 
   if(R.exam.kind==='html'&&R.bridge){postFrame({type:'olymp-force-submit'});setTimeout(()=>{if(RUN===R&&R.att.status==='started'&&!R.submitting)doSubmit(null,null,null,false)},4000)}
   else doSubmit(null,null,null,false)}
 async function doSubmit(score,max,details,fromFile,tries){const R=RUN;if(!R)return;R.submitting=true;tries=tries||0;
+  if(score==null)collectAns();
   if(score==null&&R.lastProg){score=num(R.lastProg.score);max=num(R.lastProg.max);details=R.lastProg.details}
   try{const r=await API.submit(R.att.id,score,max,details&&typeof details==='object'?details:{});if(RUN!==R)return;
     R.att={...R.att,...r.attempt};window.onbeforeunload=null;
     if(PH){PH.open=!!r.attempt.photos_open;PH.until=r.attempt.photos_until;PH.photos=r.attempt.photos||PH.photos}
     toast('تم تسليم الاختبار ✓');
-    if(R.exam.kind==='html'){runBar();const t=$('#runTop');t.innerHTML=afterSubmitCard();const f=$('#xf');if(f)f.style.height='calc(100vh - 230px)';photosToFrame();scoreToFrame();if(PH&&PH.open&&PH.problems.some((p,i)=>!(PH.photos[i+1]||[]).length))openDrawer()}
+    if(R.exam.kind==='html'){runBar();const t=$('#runTop');t.innerHTML=afterSubmitCard();sizeFrame();photosToFrame();scoreToFrame();if(PH&&PH.open&&PH.problems.some((p,i)=>!(PH.photos[i+1]||[]).length))openDrawer()}
     else renderRun();window.scrollTo(0,0)}
   catch(e){R.submitting=false;if(RUN!==R)return;if(tries<3&&!/انتهت الجلسة|غير موجودة/.test(e.message||'')){setTimeout(()=>doSubmit(score,max,details,fromFile,tries+1),2000*(tries+1));return}
     toast('تعذّر التسليم: '+errMsg(e),'err');
@@ -588,7 +624,7 @@ async function resultView(aid){const gen=curGen();const r=await API.attempt(aid)
    ${probs.length?`<div class="tw"><table class="tbl"><tr><th>المسألة</th><th>العلامة</th><th>ملاحظة المدرّس</th></tr>${probs.map((p,i)=>{const x=rv[String(i+1)]||{};return `<tr><td>${esc(p.t||('المسألة '+(i+1)))}</td><td dir="ltr" style="text-align:right">${fN(x.score)} / ${fN(p.max)}</td><td>${richText(x.note||'')}</td></tr>`}).join('')}</table></div>`:''}
    ${sol.some(Boolean)?`<h3 style="color:var(--green);margin-top:20px">الحل النموذجي</h3>${probs.map((p,i)=>sol[i]?`<section class="problem"><div class="phead"><span class="num">${i+1}</span><b>${esc(p.t||('المسألة '+(i+1)))}</b></div><div class="stmt">${richText(sol[i])}</div></section>`:'').join('')}`:''}
    ${e.photos&&a.photo_count?`<div class="card"><h3>صور حلّك</h3>${probs.map((p,i)=>{const l=(a.photos||{})[String(i+1)]||[];return l.length?`<div class="phrh"><b>${esc(p.t||('المسألة '+(i+1)))}</b></div><div class="phgrid">${l.map((f,j)=>`<div class="phimg"><img data-ph="${esc(f.path)}" data-rv="${i+1}" data-j="${j}" alt=""></div>`).join('')}</div>`:''}).join('')}</div>`:''}
-   <a class="btn" href="#/">العودة إلى اختباراتي</a>`);
+   <div class="row"><a class="btn gold" href="#/report/${e.id}">📋 التقرير الكامل</a><a class="btn" href="#/">العودة إلى اختباراتي</a></div>`);
   mathify(el);loadThumbs(el);
   el.addEventListener('click',ev=>{const i=ev.target.closest('img[data-rv]');if(!i)return;const k=i.dataset.rv;lightbox(((a.photos||{})[k]||[]).map(f=>f.path),+i.dataset.j,'')})}
 
@@ -605,12 +641,12 @@ async function reviewView(examId){const gen=curGen();view('<div class="loading">
   if(!e.can_review){view(`<div class="card"><h3>${esc(e.title)}</h3><p>${e.review_mode==='end'?`تُتاح مراجعة الأسئلة بعد انتهاء موعد الاختبار${e.open_to?' '+esc(fmtDT(e.open_to)):''}.`:'لا تُعرض أسئلة هذا الاختبار بعد تسليمه.'}</p><a class="btn" href="#/">العودة إلى اختباراتي</a></div>`);return}
   const probs=e.problems||[],C=(e.content&&e.content.length?e.content:probs),ph=a.photos||{};
   const photosRow=k=>{const l=ph[k]||[];return l.length?`<div class="phgrid">${l.map((f,j)=>`<div class="phimg"><img data-ph="${esc(f.path)}" data-rv="${k}" data-j="${j}" alt=""></div>`).join('')}</div>`:''};
-  const top=`<div class="spread"><h2 class="ttl ruqaa">${esc(e.title)}</h2><div class="row">${a.graded?`<a class="btn pri" href="#/result/${a.id}">عرض النتيجة</a>`:''}<a class="btn" href="#/">اختباراتي</a></div></div>
+  const top=`<div class="spread"><h2 class="ttl ruqaa">${esc(e.title)}</h2><div class="row">${a.graded?`<a class="btn pri" href="#/result/${a.id}">عرض النتيجة</a>`:''}<a class="btn gold" href="#/report/${e.id}">📋 تقريري</a><a class="btn" href="#/">اختباراتي</a></div></div>
     <div class="note">📖 وضع المراجعة: تقرأ أسئلة الاختبار كما كانت، ولا يمكن تعديل الإجابات أو إعادة التسليم.</div>`;
   let el;
-  if(e.kind==='html'){el=view(`${top}<iframe class="xf" id="rvf" title="أسئلة الاختبار" sandbox="allow-scripts allow-modals" style="height:calc(100vh - 220px);min-height:480px"></iframe>
+  if(e.kind==='html'){el=view(`${top}<iframe class="xf" id="rvf" title="أسئلة الاختبار" sandbox="allow-scripts allow-modals" style="min-height:360px"></iframe>
       ${e.photos&&a.photo_count?`<div class="card"><h3>صور حلّك</h3>${probs.map((p,i)=>(ph[String(i+1)]||[]).length?`<div class="phrh"><b>${esc(p.t||('المسألة '+(i+1)))}</b></div>${photosRow(String(i+1))}`:'').join('')}</div>`:''}`);
-    $('#rvf',el).srcdoc=reviewHtml(e.html)}
+    $('#rvf',el).srcdoc=injectFit(reviewHtml(e.html));sizeFrame()}
   else{el=view(`${top}${e.description?`<div class="note">${richText(e.description)}</div>`:''}
     ${C.map((p,i)=>`<section class="problem"><div class="phead"><span class="num">${i+1}</span><b>${esc(p.t||('المسألة '+(i+1)))}</b>${p.max!=null&&p.max!==''?`<span class="marks">${fN(p.max)} درجة</span>`:''}</div>
       ${p.text||(p.imgs||[]).length?`<div class="stmt">${richText(p.text)}${(p.imgs||[]).map(u=>`<img src="${esc(u)}" alt="">`).join('')}</div>`:''}
@@ -645,6 +681,7 @@ async function adminRoute(p,gen){
   if(p[0]==='students')return studentsView();
   if(p[0]==='settings')return settingsView();
   if(p[0]==='new')return examEditor(null);
+  if(p[0]==='board'&&p[1])return boardView(p[1]);
   if(p[0]==='edit'&&p[1])return examEditor(p[1]);
   if(p[0]==='results'&&p[1])return resultsView(p[1]);
   if(p[0]==='grade'&&p[1]&&p[2])return gradeView(p[1],p[2]);
@@ -662,16 +699,17 @@ function adminLogin(){setBar(`<span class="who">${esc(SETTINGS.title||'منصة 
 async function examsView(){const gen=curGen();adminBar('exams');view('<div class="loading"><span class="spin"></span></div>');
   const list=await API.exams();if(gen!==curGen())return;
   const tr=isTr(),now=nowMs();
-  view(`<div class="spread"><h2 class="ttl ruqaa">الاختبارات</h2>${tr?'':'<a class="btn pri" href="#/admin/new">＋ اختبار جديد</a>'}</div>
+  view(`<div class="spread"><h2 class="ttl ruqaa">الاختبارات</h2>${tr?'':'<div class="row"><button class="btn" id="bkAll">🗂️ نسخة احتياطية لكل الاختبارات</button><a class="btn pri" href="#/admin/new">＋ اختبار جديد</a></div>'}</div>
    ${tr?`<div class="note small">ترى هنا علامات ${ADM.specialties&&ADM.specialties.length?'طلاب '+esc(ADM.specialties.join('، ')):'الطلاب'} وتصحّح أوراقهم. تعديل الاختبارات والطلاب للمشرف.</div>`:''}
    ${list.length?`<div class="grid">${list.map(e=>{const s=examBadge(e,now);return `<div class="card">
      <div class="spread"><h3>${esc(e.title||'بلا عنوان')}</h3><span class="badge ${s[1]}">${s[0]}</span></div>
-     <div class="muted small">${esc(e.specialty||'كل الاختصاصات')} · ${e.kind==='html'?'ملف HTML':'مسائل مكتوبة'} · ${nProb(e.nprob)} · ${e.timer_mode==='total'?e.minutes+' دقيقة':'بلا مؤقت'}${e.photos?' · 📷 صور':''}</div>
+     <div class="muted small">${esc(e.specialty||'كل الاختصاصات')} · ${e.kind==='html'?'ملف HTML':'مسائل مكتوبة'} · ${nProb(e.nprob)} · ${e.timer_mode==='total'?e.minutes+' دقيقة':'بلا مؤقت'}${e.photos?' · 📷 صور':''}${e.has_key?' · 🔑 تصحيح آلي':''}${e.nfiles?' · 📎 '+e.nfiles+' ملف حلول':''}</div>
      ${e.open_from||e.open_to?`<div class="muted small">${e.open_from?'من '+esc(fmtDT(e.open_from)):''}${e.open_to?' إلى '+esc(fmtDT(e.open_to)):''}</div>`:''}
      <div class="row small" style="margin:8px 0"><span class="badge">المعنيّون ${e.eligible}</span><span class="badge">بدأ ${e.started}</span><span class="badge b-ok">سلّم ${e.submitted}</span><span class="badge b-green">صُحّح ${e.graded}</span></div>
-     <div class="row"><a class="btn pri sm" href="#/admin/results/${e.id}">النتائج والتصحيح</a>${tr?'':`<a class="btn sm" href="#/admin/edit/${e.id}">تعديل</a><button class="btn sm" data-copy="${e.id}">نسخ</button><button class="btn sm danger" data-del="${e.id}">حذف</button>`}</div></div>`}).join('')}</div>`
+     <div class="row"><a class="btn pri sm" href="#/admin/results/${e.id}">النتائج والتصحيح</a>${tr?'':`<a class="btn sm" href="#/admin/edit/${e.id}">تعديل</a><button class="btn sm" data-dlx="${e.id}">⬇️ تنزيل</button><button class="btn sm" data-copy="${e.id}">نسخ</button><button class="btn sm danger" data-del="${e.id}">حذف</button>`}</div></div>`}).join('')}</div>`
      :`<div class="card empty">${tr?'لا اختبارات منشورة لاختصاصك بعد.':'لا اختبارات بعد. اضغط «اختبار جديد» لإنشاء أول اختبار.'}</div>`}`);
-  $$('[data-copy]').forEach(b=>b.onclick=async()=>{try{const e=await API.getExam(b.dataset.copy);const c={...e,id:uuid(),title:e.title+' (نسخة)',status:'draft',open_from:null,open_to:null};delete c.created_at;await API.saveExam(c);toast('نُسخ الاختبار ✓');location.hash='#/admin/edit/'+c.id}catch(err){toast(errMsg(err),'err')}});
+  $$('[data-dlx]').forEach(b=>b.onclick=()=>downloadExam(b.dataset.dlx,b));const bk=$('#bkAll');if(bk)bk.onclick=()=>{if(!list.length){toast('لا اختبارات بعد','err');return}backupExams(list,bk)};
+  $$('[data-copy]').forEach(b=>b.onclick=async()=>{try{const e=await API.getExam(b.dataset.copy);const c={...e,id:uuid(),title:e.title+' (نسخة)',status:'draft',open_from:null,open_to:null};delete c.created_at;await API.saveExam(c);try{for(const f of await examFilesFull(e.id))await API.addFile({exam_id:c.id,name:f.name,mime:f.mime,size:f.size,data:f.data,sort:f.sort})}catch(x){toast('نُسخ الاختبار بلا ملفات الحلول: '+errMsg(x),'err')}toast('نُسخ الاختبار ✓');location.hash='#/admin/edit/'+c.id}catch(err){toast(errMsg(err),'err')}});
   $$('[data-del]').forEach(b=>b.onclick=async()=>{const e=list.find(x=>x.id===b.dataset.del);
     if(!await confirmBox(`حذف «${esc(e.title)}» نهائياً مع كل محاولاته (${e.started}) وصورها؟ لا يمكن التراجع.`,'حذف نهائي','danger solid'))return;
     try{await cleanupFolders(await API.folders(e.id));await API.deleteExam(e.id);toast('حُذف الاختبار');route()}catch(err){toast(errMsg(err),'err')}})}
@@ -700,8 +738,11 @@ function detectProblems(txt,maxScore){txt=String(txt||'');
   return ps}
 async function examEditor(id){const gen=curGen();adminBar('exams');let d;
   if(id){view('<div class="loading"><span class="spin"></span></div>');d=await API.getExam(id);if(gen!==curGen())return}
-  else d={id:uuid(),_new:true,review_mode:'submit',title:'',specialty:'',description:'',status:'draft',open_from:null,open_to:null,timer_mode:'total',minutes:60,photos:true,photo_grace_min:15,show_results:true,kind:'problems',html:'',html_name:'',problems:[{t:'المسألة 1',max:10,text:'',imgs:[],sol:''}]};
+  else d={id:uuid(),_new:true,review_mode:'submit',title:'',specialty:'',description:'',status:'draft',open_from:null,open_to:null,timer_mode:'total',minutes:60,photos:true,photo_grace_min:15,show_results:true,sol_mode:'end',kind:'problems',html:'',html_name:'',problems:[{t:'المسألة 1',max:10,text:'',imgs:[],sol:''}]};
   d.problems=Array.isArray(d.problems)?d.problems:[];d.review_mode=d.review_mode||'submit';if(d.instant_score==null)d.instant_score=true;if(!d.answer_key||typeof d.answer_key!=='object')d.answer_key={};
+  if(!d.sol_mode)d.sol_mode='graded';d.problems.forEach((p,i)=>{if(!Array.isArray(p.sol_imgs))p.sol_imgs=[];if(d.kind==='problems'&&d.answer_key[i+1])p._a=String(d.answer_key[i+1].a)});
+  if(d.kind==='problems'&&!d.problems.some(p=>p._a!=null))d.answer_key={};
+  const F={list:[],adds:[],dels:[],off:false};if(!d._new){try{F.list=await API.examFiles(d.id)||[]}catch(err){F.off=/ex_files|schema cache|does not exist|relation/i.test(err.message||'')}if(gen!==curGen())return}
   const specOpts=v=>`<option value="">كل الاختصاصات</option>${[...new Set([...specList(),...(v?[v]:[])])].map(s=>`<option ${s===v?'selected':''}>${esc(s)}</option>`).join('')}`;
   const tot=()=>d.problems.reduce((a,p)=>a+(+p.max||0),0);
   const el=view(`<div class="spread"><h2 class="ttl ruqaa">${d._new?'اختبار جديد':'تعديل الاختبار'}</h2><div class="row">${d._new?'':`<a class="btn" href="#/admin/results/${d.id}">النتائج</a>`}<a class="btn" href="#/admin">رجوع</a></div></div>
@@ -722,18 +763,19 @@ async function examEditor(id){const gen=curGen();adminBar('exams');let d;
    <div class="card"><h3>محتوى الاختبار</h3>
     <div class="row" style="margin-bottom:8px"><label class="chk"><input type="radio" name="kind" value="problems" ${d.kind==='problems'?'checked':''}> مسائل أكتبها هنا</label><label class="chk"><input type="radio" name="kind" value="html" ${d.kind==='html'?'checked':''}> ملف اختبار HTML جاهز</label></div>
     <div id="htmlBox"></div><div id="probBox"></div></div>
+   <div class="card" id="solCard"></div>
    <div class="row" style="margin:16px 0"><button class="btn pri" id="saveEx">💾 حفظ الاختبار</button><button class="btn" id="pvEx">👁️ معاينة كما يراها الطالب</button><a class="btn" href="#/admin">إلغاء</a></div>`);
   const syncVis=()=>{$('#minF',el).style.display=d.timer_mode==='total'?'':'none';$('#graceF',el).style.display=d.photos?'':'none';
     const h=$('#stHint',el),b=examBadge(d);h.textContent=d.status==='draft'?'لا يراه الطلاب. حدّد موعد البدء ليُنشر تلقائياً.':d.status==='closed'?'لا يمكن بدؤه، ويرى الطلاب نتائجهم فيه.':(d.open_from||d.open_to?'الآن: '+b[0]+(d.open_to?' · يُغلق '+fmtDT(d.open_to):''):'مفتوح للطلاب الآن، بلا موعد.')};
   const drawHtml=()=>{const h=$('#htmlBox',el);if(d.kind!=='html'){h.innerHTML='';return}const bridge=/olymp-exam-result/.test(d.html),btns=/olymp-photos-open/.test(d.html);
     h.innerHTML=`<div class="row"><label class="btn gold">📄 ${d.html?'استبدال الملف':'رفع ملف الاختبار (.html)'}<input type="file" accept=".html,.htm,text/html" id="hf" hidden></label>${d.html?`<span class="badge">${esc(d.html_name||'ملف')} · ${Math.round(d.html.length/1024)} KB</span><button class="btn sm" id="hpv">معاينة الملف</button><button class="btn sm" id="hdet">اكتشاف المسائل من الملف</button>`:''}</div>
      ${d.html?`<div class="note ${bridge?'ok':''}">${bridge?'✓ الملف يرسل علامة التصحيح الآلي إلى المنصة، وتُحفظ للاستئناس عند التصحيح.':'ℹ️ الملف لا يرسل علامة إلى المنصة. يعمل الاختبار عادياً، وتضع العلامة بالتصحيح اليدوي.'}${d.photos?(btns?' ويعرض زرّ «صوّر حلّك» داخل كل مسألة.':' ويرفع الطالب صوره من زرّ «📷 صور الحل» في الأعلى.'):''}</div>`:''}
-     ${d.html&&(splitKey(d.html)||keyCount(d.answer_key))?`<div class="note ok">🔒 في الملف مفتاح الأجوبة النهائية لـ ${nProb(keyCount((splitKey(d.html)||{}).key||d.answer_key))}. يُحفظ في قاعدة البيانات فقط ويُحذف من الملف الذي يصل إلى الطالب، وتُحسب العلامة على الخادم.</div>
-       <label class="chk"><input type="checkbox" data-f="instant_score" ${d.instant_score?'checked':''}> 🎯 يرى الطالب علامة أجوبته النهائية فور التسليم</label>`:''}
+     ${d.html&&(splitKey(d.html)||keyCount(d.answer_key))?`<div class="note ok">🔒 مفتاح الأجوبة النهائية لـ ${nProb(keyCount((splitKey(d.html)||{}).key||d.answer_key))}. يُحفظ في قاعدة البيانات فقط ويُحذف من الملف الذي يصل إلى الطالب، وتُحسب العلامة على الخادم. تعدّله من بطاقة «الحلول وسلّم التصحيح» تحت.</div>`:''}
      <div class="muted small">الملف يعمل كما هو داخل المنصة، والمؤقت فيه يتبع مدة الاختبار هنا. حدّد تحت المسائل وعلامة كل منها، فعليها يُبنى رفع الصور والتصحيح.</div>`;
-    $('#hf',h).onchange=async ev=>{const f=ev.target.files[0];if(!f)return;const txt=await f.text();d.html=txt;d.html_name=f.name;d.answer_key={};const ps=detectProblems(txt,100);if(ps.length){d.problems=ps.map(p=>({...p,text:'',imgs:[],sol:''}));toast(`وُجدت في الملف ${nProb(ps.length)} ✓`)}if(!d.title){const m=/<title>([^<]*)<\/title>/i.exec(txt);if(m){d.title=m[1].split('—')[0].trim();$('[data-f=title]',el).value=d.title}}drawHtml();drawProbs()};
-    const pv=$('#hpv',h);if(pv)pv.onclick=()=>modal({title:'معاينة ملف الاختبار',wide:true,body:'<iframe class="pv" sandbox="allow-scripts allow-forms allow-modals"></iframe>',onOpen:m=>{$('iframe',m).srcdoc=d.html}});
+    $('#hf',h).onchange=async ev=>{const f=ev.target.files[0];if(!f)return;const txt=await f.text();const sp0=splitKey(txt);d.html=sp0?sp0.html:txt;d.html_name=f.name;d.answer_key=sp0?sp0.key:{};if(sp0)toast(`قُرئ مفتاح الأجوبة من الملف: ${nProb(keyCount(sp0.key))} ✓`);const ps=detectProblems(txt,100);if(ps.length){d.problems=ps.map(p=>({...p,text:'',imgs:[],sol:''}));toast(`وُجدت في الملف ${nProb(ps.length)} ✓`)}if(!d.title){const m=/<title>([^<]*)<\/title>/i.exec(txt);if(m){d.title=m[1].split('—')[0].trim();$('[data-f=title]',el).value=d.title}}drawHtml();drawProbs()};
+    const pv=$('#hpv',h);if(pv)pv.onclick=()=>modal({title:'معاينة ملف الاختبار',wide:true,body:'<iframe class="pv" sandbox="allow-scripts allow-forms allow-modals"></iframe>',onOpen:m=>{$('iframe',m).srcdoc=injectFit(d.html)}});
     const dt=$('#hdet',h);if(dt)dt.onclick=()=>{const ps=detectProblems(d.html,tot()||100);if(!ps.length){toast('لم أجد مسائل في الملف. أضفها يدوياً.','err');return}d.problems=ps.map(p=>({...p,text:'',imgs:[],sol:''}));drawProbs();toast(`وُجدت ${ps.length} مسائل ✓`)}};
+  const drawSol=()=>{const c=$('#solCard',el);if(c){c.innerHTML=solCardHtml(d,F);}};
   const drawProbs=()=>{const h=$('#probBox',el),full=d.kind==='problems';
     h.innerHTML=`<h3 style="margin-top:14px">${full?'المسائل':'المسائل وعلاماتها'} <span class="badge b-gold">المجموع ${fN(tot())} درجة</span></h3>
      ${full?'<div class="muted small">للمعادلات اكتب بين علامتي $ مثل $x^2+1$ ، أو أضف صورة للمسألة (صورة من الكتاب أو صفحة الأسئلة).</div>':''}
@@ -743,10 +785,9 @@ async function examEditor(id){const gen=curGen();adminBar('exams');let d;
        <button class="btn sm" data-pa="up" title="أعلى">↑</button><button class="btn sm" data-pa="down" title="أسفل">↓</button><button class="btn sm danger" data-pa="del">حذف</button></div>
        ${full?`<textarea data-pf="text" placeholder="نص المسألة">${esc(p.text||'')}</textarea>
        <div class="row" style="margin:6px 0">${(p.imgs||[]).map((u,j)=>`<span class="phimg" style="width:90px;display:inline-block"><img src="${esc(u)}" alt=""><button type="button" class="phdel" data-pa="delimg" data-j="${j}">×</button></span>`).join('')}
-         <label class="btn sm">🖼️ إضافة صورة<input type="file" accept="image/*" multiple data-pimg hidden></label></div>
-       <details ${p.sol?'open':''}><summary class="muted small" style="cursor:pointer">الحل النموذجي (اختياري، يظهر للطالب مع علامته)</summary><textarea data-pf="sol" placeholder="الحل النموذجي">${esc(p.sol||'')}</textarea></details>`:''}</div>`).join('')}
+         <label class="btn sm">🖼️ إضافة صورة<input type="file" accept="image/*" multiple data-pimg hidden></label></div>`:''}</div>`).join('')}
      <button class="btn" id="addP">＋ إضافة مسألة</button>${!d.problems.length?'<div class="muted small" style="margin-top:6px">بلا مسائل: يرفع الطالب كل صوره في مكان واحد، وتضع علامة واحدة للاختبار كله.</div>':''}`;
-    $('#addP',h).onclick=()=>{d.problems.push({t:'المسألة '+(d.problems.length+1),max:10,text:'',imgs:[],sol:''});drawProbs()}};
+    $('#addP',h).onclick=()=>{d.problems.push({t:'المسألة '+(d.problems.length+1),max:10,text:'',imgs:[],sol:'',sol_imgs:[]});drawProbs()};drawSol()};
   el.addEventListener('input',e=>{const f=e.target.dataset.f;if(f){if(e.target.type==='checkbox')d[f]=e.target.checked;else if(e.target.type==='datetime-local'){d[f]=fromLocalInput(e.target.value);
       if(d[f]&&d.status==='draft'){d.status='open';$('[data-f=status]',el).value='open';toast('سيُنشر الاختبار تلقائياً: يُفتح في موعد البدء ويُغلق في موعد الانتهاء')}}else if(e.target.type==='number')d[f]=e.target.value===''?null:+e.target.value;else d[f]=e.target.value;syncVis();return}
     const pf=e.target.dataset.pf;if(pf){const i=+e.target.closest('[data-pi]').dataset.pi;d.problems[i][pf]=pf==='max'?(e.target.value===''?null:+e.target.value):e.target.value;if(pf==='max')$('#probBox .badge',el).textContent=`المجموع ${fN(tot())} درجة`}});
@@ -758,7 +799,7 @@ async function examEditor(id){const gen=curGen();adminBar('exams');let d;
     if(a==='up'&&i>0)[P[i-1],P[i]]=[P[i],P[i-1]];else if(a==='down'&&i<P.length-1)[P[i+1],P[i]]=[P[i],P[i+1]];
     else if(a==='del'){if(!b.classList.contains('sure')){b.classList.add('sure');b.textContent='تأكيد الحذف؟';return}P.splice(i,1)}
     else if(a==='delimg')P[i].imgs.splice(+b.dataset.j,1);drawProbs()});
-  $('#pvEx',el).onclick=()=>{if(d.kind==='html'){if(!d.html){toast('ارفع ملف الاختبار أولاً','err');return}modal({title:'معاينة',wide:true,body:'<iframe class="pv" sandbox="allow-scripts allow-forms allow-modals"></iframe>',onOpen:m=>{$('iframe',m).srcdoc=d.html}});return}
+  $('#pvEx',el).onclick=()=>{if(d.kind==='html'){if(!d.html){toast('ارفع ملف الاختبار أولاً','err');return}modal({title:'معاينة',wide:true,body:'<iframe class="pv" sandbox="allow-scripts allow-forms allow-modals"></iframe>',onOpen:m=>{$('iframe',m).srcdoc=injectFit(d.html)}});return}
     modal({title:esc(d.title||'معاينة'),wide:true,body:`${d.description?`<div class="note">${richText(d.description)}</div>`:''}${d.problems.map((p,i)=>`<section class="problem"><div class="phead"><span class="num">${i+1}</span><b>${esc(p.t)}</b><span class="marks">${fN(p.max)} درجة</span></div><div class="stmt">${richText(p.text)}${(p.imgs||[]).map(u=>`<img src="${esc(u)}" alt="">`).join('')}</div></section>`).join('')}`,onOpen:m=>mathify(m)})};
   $('#saveEx',el).onclick=async ev=>{const b=ev.currentTarget;
     if(!d.title.trim()){toast('اكتب عنوان الاختبار','err');return}
@@ -769,18 +810,23 @@ async function examEditor(id){const gen=curGen();adminBar('exams');let d;
     const row={id:d.id,title:d.title.trim(),specialty:d.specialty||'',description:d.description||'',status:d.status,open_from:d.open_from||null,open_to:d.open_to||null,
       timer_mode:d.timer_mode,minutes:Math.max(1,Math.min(1440,Math.round(+d.minutes||60))),photos:!!d.photos,photo_grace_min:Math.max(0,Math.min(1440,Math.round(+d.photo_grace_min||0))),
       show_results:!!d.show_results,review_mode:d.review_mode||'submit',kind:d.kind,html:d.kind==='html'?d.html:'',html_name:d.kind==='html'?d.html_name:'',
-      problems:d.problems.map(p=>({t:(p.t||'').trim(),max:+p.max,...(d.kind==='problems'?{text:p.text||'',imgs:p.imgs||[],sol:p.sol||''}:{})}))};
+      problems:d.problems.map(p=>({t:(p.t||'').trim(),max:+p.max,sol:p.sol||'',sol_imgs:p.sol_imgs||[],...(d.kind==='problems'?{text:p.text||'',imgs:p.imgs||[]}:{})}))};
     const sp=d.kind==='html'?splitKey(d.html):null;
-    row.answer_key=d.kind==='html'?(sp?sp.key:d.answer_key||{}):{};row.instant_score=!!d.instant_score;if(sp)row.html=sp.html;
+    if(d.kind==='problems'&&d.problems.some(p=>String(p._a??'').trim()!==''&&parseNum(p._a)==null)){toast('الجواب النهائي لكل مسألة يجب أن يكون عدداً (مثل 12 أو 0.5 أو 3/4)','err');return}
+    if(d.kind==='html'&&!sp&&Object.values(d.answer_key||{}).some(v=>parseNum(v&&v.a)==null)){toast('في مفتاح الأجوبة جواب ليس عدداً. صحّحه أو احذف سطره.','err');return}
+    row.answer_key=d.kind==='html'?(sp?sp.key:cleanKey(d.answer_key)):problemsKey(d.problems);row.sol_mode=d.sol_mode||'graded';row.instant_score=!!d.instant_score;if(sp)row.html=sp.html;
     const size=JSON.stringify(row).length;if(size>4e6){toast('الاختبار كبير جداً (الصور كثيرة أو كبيرة). قلّل الصور.','err');return}
     b.disabled=true;try{
       try{await API.saveExam(row);toast('حُفظ الاختبار ✓')}
-      catch(err){if(!/answer_key|instant_score/.test((err&&err.message)||''))throw err;
+      catch(err){const em=(err&&err.message)||'';if(!/answer_key|instant_score|sol_mode/.test(em))throw err;
+        if(!/answer_key|instant_score/.test(em)){const r2={...row};delete r2.sol_mode;await API.saveExam(r2);toast('حُفظ الاختبار. شغّل ملف exam_platform.sql الجديد في Supabase ليعمل خيار «متى يرى الطالب الحلول» وملفات الحلول.','err');}
+        else{
         // قاعدة البيانات لم تُحدَّث بعد: احفظ الملف كما هو (يصحّح نفسه في المتصفح) ونبّه المشرف
-        const old={...row,html:d.kind==='html'?d.html:''};delete old.answer_key;delete old.instant_score;await API.saveExam(old);
-        toast('حُفظ الاختبار، لكن قاعدة البيانات قديمة: شغّل ملف exam_platform.sql الجديد في Supabase ثم احفظ الاختبار مرة ثانية ليُخفى مفتاح الأجوبة عن الطالب','err')}
+        const old={...row,html:d.kind==='html'?joinKey(row.html,row.answer_key):''};delete old.answer_key;delete old.instant_score;delete old.sol_mode;await API.saveExam(old);
+        toast('حُفظ الاختبار، لكن قاعدة البيانات قديمة: شغّل ملف exam_platform.sql الجديد في Supabase ثم احفظ الاختبار مرة ثانية ليُخفى مفتاح الأجوبة عن الطالب','err')}}
+      try{const n=await solFilesSave(row.id,F);if(n)toast('حُفظت ملفات الحلول ✓')}catch(err){d._new=false;toast('حُفظ الاختبار، وتعذّر حفظ ملفات الحلول: '+errMsg(err),'err');drawSol();return}
       location.hash='#/admin/results/'+row.id}catch(err){toast(errMsg(err),'err')}finally{b.disabled=false}};
-  syncVis();drawHtml();drawProbs()}
+  solCardBind(el,d,F,()=>drawSol());syncVis();drawHtml();drawProbs()}
 
 /* ---------- النتائج ---------- */
 function attState(a,now){if(!a)return['لم يبدأ',''];if(a.status==='started'){return['يؤدي الاختبار'+(a.deadline?' · باقي '+fmtLeft(Date.parse(a.deadline)-now):''),'b-gold']}
@@ -798,27 +844,29 @@ async function resultsView(id){const gen=curGen();adminBar('exams');view('<div c
    <div class="muted"><span class="badge ${s[1]}">${s[0]}</span> ${esc(e.specialty||'كل الاختصاصات')} · ${e.timer_mode==='total'?e.minutes+' دقيقة':'بلا مؤقت'} · ${nProb(P.length)} · ${fN(P.reduce((a,p)=>a+(+p.max||0),0))} درجة</div>
    <div class="stats"><div>المعنيّون<b>${rows.length}</b></div><div>بدأوا<b>${rows.filter(r=>r.attempt).length}</b></div><div>سلّموا<b>${sub.length}</b></div><div>بانتظار التصحيح<b>${wait.length}</b></div><div>صُحّح<b>${gr.length}</b></div><div>المتوسط<b>${avg==null?'—':Math.round(avg)+'%'}</b></div></div>
    <div class="row" style="margin-bottom:10px">${wait.length?`<a class="btn pri" href="#/admin/grade/${e.id}/${wait[0].attempt.id}">✍️ صحّح التالي (${wait.length})</a>`:''}
-    <button class="btn gold" id="zipAll" ${sub.length?'':'disabled'}>📦 تنزيل PDF لكل الطلاب (ZIP)</button><button class="btn" id="csv">📊 تصدير Excel</button><button class="btn" id="rf">↻ تحديث</button></div>
+    ${tr?'':`<a class="btn gold" href="#/admin/board/${e.id}">🏆 لوحة النتائج (صورة)</a>`}<button class="btn" id="zipRep" ${sub.length?'':'disabled'}>📋 تقارير الطلاب (ZIP)</button><button class="btn" id="zipAll" ${sub.some(r=>r.attempt.photo_count)?'':'disabled'}>📦 صور الحل PDF (ZIP)</button><button class="btn" id="csv">📊 تصدير Excel</button>${tr?'':'<button class="btn" id="dlx">⬇️ تنزيل الاختبار</button>'}<button class="btn" id="rf">↻ تحديث</button></div>
    <div class="row small" style="margin-bottom:8px">${Object.entries(F).map(([k,v])=>`<button class="btn sm ${RES_FILTER===k?'pri':''}" data-flt="${k}">${v}</button>`).join('')}</div>
-   ${rows.length?`<div class="tw"><table class="tbl"><tr><th>#</th><th>الطالب</th><th>الرقم</th><th>الحالة</th><th>التسليم</th>${e.photos?'<th>الصور</th>':''}${e.kind==='html'?'<th>الآلية</th>':''}<th>العلامة</th><th></th></tr>
-    ${vis.map((r,i)=>{const a=r.attempt,st=attState(a,now);return `<tr><td class="n">${i+1}</td><td>${esc(r.student.full_name)}</td><td class="ltr">${esc(r.student.number)}</td><td><span class="badge ${st[1]}">${st[0]}</span></td>
+   ${rows.length?`<div class="tw"><table class="tbl"><tr><th>#</th><th>الطالب</th><th>الرقم</th><th>المحافظة</th><th>الحالة</th><th>التسليم</th>${e.photos?'<th>الصور</th>':''}${e.kind==='html'?'<th>الآلية</th>':''}<th>العلامة</th><th></th></tr>
+    ${vis.map((r,i)=>{const a=r.attempt,st=attState(a,now);return `<tr><td class="n">${i+1}</td><td>${esc(r.student.full_name)}</td><td class="ltr">${esc(r.student.number)}</td><td class="small">${esc(r.student.governorate||'')}</td><td><span class="badge ${st[1]}">${st[0]}</span></td>
       <td class="small">${a&&a.submitted_at?esc(fmtT(a.submitted_at)):''}</td>${e.photos?`<td>${a?`<span class="badge ${a.photo_count?'':'b-red'}">${a.photo_count}</span>`:''}</td>`:''}
       ${e.kind==='html'?`<td class="ltr small">${a&&a.auto_score!=null?fN(a.auto_score)+' / '+fN(a.auto_max):''}</td>`:''}
       <td><b>${a&&a.graded_at?fN(a.score)+' / '+fN(a.max_score):''}</b></td>
-      <td><div class="row" style="gap:4px;flex-wrap:nowrap">${a&&a.status==='submitted'?`<a class="btn sm ${a.graded_at?'':'pri'}" href="#/admin/grade/${e.id}/${a.id}">${a.graded_at?'مراجعة':'تصحيح'}</a>`:''}${a&&a.photo_count?`<button class="btn sm" data-pdf="${a.id}">PDF</button>`:''}${a&&!tr?`<button class="btn sm danger" data-reset="${a.id}" title="حذف المحاولة ليعيد الطالب الاختبار">إعادة</button>`:''}</div></td></tr>`}).join('')}</table></div>`
+      <td><div class="row" style="gap:4px;flex-wrap:nowrap">${a&&a.status==='submitted'?`<a class="btn sm ${a.graded_at?'':'pri'}" href="#/admin/grade/${e.id}/${a.id}">${a.graded_at?'مراجعة':'تصحيح'}</a>`:''}${a&&a.status==='submitted'?`<button class="btn sm" data-rep="${a.id}" title="تقرير الطالب PDF">تقرير</button>`:''}${a&&a.photo_count?`<button class="btn sm" data-pdf="${a.id}" title="صور الحل PDF">صور</button>`:''}${a&&!tr?`<button class="btn sm danger" data-reset="${a.id}" title="حذف المحاولة ليعيد الطالب الاختبار">إعادة</button>`:''}</div></td></tr>`}).join('')}</table></div>`
      :'<div class="card empty">لا طلاب في هذا الاختصاص. أضفهم من صفحة «الطلاب».</div>'}`);
   $$('[data-flt]',el).forEach(b=>b.onclick=()=>{RES_FILTER=b.dataset.flt;resultsView(id)});
   $('#rf',el).onclick=()=>resultsView(id);
   $('#csv',el).onclick=()=>exportCsv();
   $('#zipAll',el).onclick=()=>zipAll();
+  $('#zipRep',el).onclick=()=>zipReports();const dx=$('#dlx',el);if(dx)dx.onclick=()=>downloadExam(e.id,dx);
+  $$('[data-rep]',el).forEach(b=>b.onclick=()=>reportPdf(repFromAdmin(e,rows.find(r=>r.attempt&&r.attempt.id===b.dataset.rep)),b));
   $$('[data-pdf]',el).forEach(b=>b.onclick=()=>pdfOne(rows.find(r=>r.attempt&&r.attempt.id===b.dataset.pdf),b));
   $$('[data-reset]',el).forEach(b=>b.onclick=async()=>{const r=rows.find(x=>x.attempt&&x.attempt.id===b.dataset.reset);
     if(!await confirmBox(`حذف محاولة <b>${esc(r.student.full_name)}</b> مع صورها وعلامتها، ليعيد الاختبار من البداية؟ لا يمكن التراجع.`,'حذف المحاولة','danger solid'))return;
     try{await cleanupFolders(await API.folders(null,null,r.attempt.id));await API.deleteAttempt(r.attempt.id);toast('حُذفت المحاولة');resultsView(id)}catch(err){toast(errMsg(err),'err')}})}
 function exportCsv(){const e=RES.exam,P=e.problems,q=v=>{v=v==null?'':String(v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
-  const head=['الاسم','الرقم','الاختصاص','الحالة','وقت البدء','وقت التسليم','متأخر','عدد الصور',...(e.kind==='html'?['العلامة الآلية']:[]),...P.map((p,i)=>(p.t||('المسألة '+(i+1)))+' /'+fN(p.max)),'العلامة النهائية','العلامة العظمى','النسبة %','ملاحظة'];
+  const head=['الاسم','الرقم','الاختصاص','المحافظة','الحالة','وقت البدء','وقت التسليم','متأخر','عدد الصور',...(e.kind==='html'?['العلامة الآلية']:[]),...P.map((p,i)=>(p.t||('المسألة '+(i+1)))+' /'+fN(p.max)),'العلامة النهائية','العلامة العظمى','النسبة %','ملاحظة'];
   const lines=[head.map(q).join(',')];
-  RES.rows.forEach(r=>{const a=r.attempt,rv=a&&a.review||{};lines.push([r.student.full_name,r.student.number,r.student.specialty,attState(a,nowMs())[0],a?new Date(a.started_at).toLocaleString(LOC):'',a&&a.submitted_at?new Date(a.submitted_at).toLocaleString(LOC):'',a&&a.late?'نعم':'',a?a.photo_count:'',
+  RES.rows.forEach(r=>{const a=r.attempt,rv=a&&a.review||{};lines.push([r.student.full_name,r.student.number,r.student.specialty,r.student.governorate||'',attState(a,nowMs())[0],a?new Date(a.started_at).toLocaleString(LOC):'',a&&a.submitted_at?new Date(a.submitted_at).toLocaleString(LOC):'',a&&a.late?'نعم':'',a?a.photo_count:'',
     ...(e.kind==='html'?[a&&a.auto_score!=null?fN(a.auto_score):'']:[]),...P.map((p,i)=>a&&a.graded_at&&rv[String(i+1)]?fN(rv[String(i+1)].score):''),
     a&&a.graded_at?fN(a.score):'',a&&a.graded_at?fN(a.max_score):'',a&&a.graded_at&&a.max_score?Math.round(100*a.score/a.max_score):'',rv._note||''].map(q).join(','))});
   download(new Blob(['﻿'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'}),safeName(e.title)+' - النتائج.csv')}
@@ -835,12 +883,12 @@ async function gradeView(examId,aid){const gen=curGen();adminBar('exams');
   const det=a.details&&typeof a.details==='object'?Object.entries(a.details):[];
   const pbox=(k,i)=>{const p=P[i]||{t:'صور الحل'},ph=photosOf(k),x=rv[k]||{};return `<section class="gp" data-k="${k}"><div class="phead"><span class="num">${k}</span><b>${esc(p.t||('المسألة '+k))}</b><span class="badge ${ph.length?'':'b-red'}">${ph.length} صورة</span>${p.max!=null?`<span class="marks">${fN(p.max)} درجة</span>`:''}</div>
     <div class="gb">${ph.length?`<div class="phgrid">${ph.map((pt,j)=>`<div class="phimg"><img data-ph="${esc(pt)}" data-gk="${k}" data-j="${j}" style="transform:rotate(${rot[pt]||0}deg)" alt=""></div>`).join('')}</div>`:'<div class="muted">لم يرفع الطالب صوراً لهذه المسألة.</div>'}
-    ${sol[i]?`<details><summary class="muted small" style="cursor:pointer">الحل النموذجي</summary><div class="stmt">${richText(sol[i])}</div></details>`:''}
+    ${sol[i]||((e.sol_imgs||[])[i]||[]).length?`<details><summary class="muted small" style="cursor:pointer">الحل النموذجي</summary><div class="stmt">${richText(sol[i]||'')}${((e.sol_imgs||[])[i]||[]).map(u=>`<img class="solimg" src="${esc(u)}" alt="">`).join('')}</div></details>`:''}
     ${P.length?`<div class="gin"><label class="fld"><span>العلامة من ${fN(p.max)}</span><input type="number" min="0" max="${p.max}" step="0.25" data-sc="${k}" value="${x.score??''}" inputmode="decimal"></label><label class="fld" style="flex:1 1 260px"><span>ملاحظة للطالب</span><textarea data-nt="${k}" placeholder="اختياري">${esc(x.note||'')}</textarea></label></div>`:''}</div></section>`};
   const el=view(`<div class="spread"><h2 class="ttl ruqaa">تصحيح: ${esc(row.student.full_name)}</h2><div class="row"><button class="btn" id="gpdf">📄 PDF</button><a class="btn" href="#/admin/results/${e.id}">رجوع للنتائج</a></div></div>
    <div class="muted">${esc(e.title)} · رقم ${esc(row.student.number)} · سلّم ${esc(fmtDT(a.submitted_at))}${a.late?' <span class="badge b-red">متأخر</span>':''} · ${a.photo_count} صورة${a.graded_at?` · <span class="badge b-green">مصحّح ${fN(a.score)} / ${fN(a.max_score)}</span>`:''}${queue.length?` · بقي ${queue.length} بانتظار التصحيح`:''}</div>
    ${det.length?`<details class="card"><summary style="cursor:pointer;color:var(--green);font-weight:700">التصحيح الآلي من ملف الاختبار: ${fN(a.auto_score)} / ${fN(a.auto_max)} (للاستئناس)</summary><div class="tw" style="margin-top:8px"><table class="tbl"><tr><th>المطلب</th><th>جواب الطالب</th><th>الجواب المعتمد</th><th></th></tr>${det.map(([k,v])=>`<tr><td class="n">${esc(k)}</td><td class="ltr">${esc(v&&v.v||'—')}</td><td class="ltr">${esc(v&&v.c||'')}</td><td>${v&&v.g?'✅':'❌'}</td></tr>`).join('')}</table></div></details>`:''}
-   ${keys.map((k,i)=>pbox(k,i)).join('')}${extra.map(k=>pbox(k,+k-1)).join('')}
+   ${staffFilesHtml(e)}${keys.map((k,i)=>pbox(k,i)).join('')}${extra.map(k=>pbox(k,+k-1)).join('')}
    <div class="card"><div class="form">${P.length?'':`<label class="fld"><span>العلامة</span><input type="number" min="0" step="0.25" id="gTot" value="${rv._total??''}"></label><label class="fld"><span>من</span><input type="number" min="0" id="gMax" value="${rv._max??a.auto_max??100}"></label>`}
     <label class="fld full"><span>ملاحظة عامة للطالب</span><textarea id="gNote" placeholder="اختياري">${esc(rv._note||'')}</textarea></label></div>
     <div class="spread" style="margin-top:10px"><div>المجموع: <b id="gSum" class="ltr"></b></div><div class="row">${queue.length?'<button class="btn pri" id="gNext">حفظ والتالي ←</button>':''}<button class="btn ${queue.length?'':'pri'}" id="gSave">حفظ التصحيح</button>${a.graded_at?'<button class="btn danger" id="gUndo">إلغاء التصحيح</button>':''}</div></div></div>`);
@@ -864,46 +912,47 @@ async function gradeView(examId,aid){const gen=curGen();adminBar('exams');
 
 /* ---------- الطلاب ---------- */
 const newPin=()=>String(1000+Math.floor(Math.random()*9000));
-let STU_Q='',STU_S='';
+let STU_Q='',STU_S='',STU_G='';
 async function studentsView(){const gen=curGen();adminBar('students');view('<div class="loading"><span class="spin"></span></div>');
   const list=await API.students();if(gen!==curGen())return;
-  const draw=()=>{const q=digits(STU_Q).trim(),vis=list.filter(s=>(!STU_S||s.specialty===STU_S)&&(!q||s.full_name.includes(q)||String(s.number).includes(q)));
-    $('#stuT').innerHTML=vis.length?`<table class="tbl"><tr><th>#</th><th>الاسم</th><th>الرقم</th><th>الرمز السري</th><th>الاختصاص</th><th>الصف</th><th></th></tr>${vis.map((s,i)=>`<tr${s.active?'':' style="opacity:.55"'}><td class="n">${i+1}</td><td>${esc(s.full_name)}${s.active?'':' <span class="badge">موقوف</span>'}</td><td class="ltr">${esc(s.number)}</td><td class="ltr"><b>${esc(s.pin)}</b></td><td>${esc(s.specialty)}</td><td>${esc(s.grade)}</td>
+  const draw=()=>{const q=digits(STU_Q).trim(),vis=list.filter(s=>(!STU_S||s.specialty===STU_S)&&(!STU_G||(STU_G==='-'?!s.governorate:s.governorate===STU_G))&&(!q||s.full_name.includes(q)||String(s.number).includes(q)));
+    $('#stuT').innerHTML=vis.length?`<table class="tbl"><tr><th>#</th><th>الاسم</th><th>الرقم</th><th>الرمز السري</th><th>الاختصاص</th><th>المحافظة</th><th>الصف</th><th></th></tr>${vis.map((s,i)=>`<tr${s.active?'':' style="opacity:.55"'}><td class="n">${i+1}</td><td>${esc(s.full_name)}${s.active?'':' <span class="badge">موقوف</span>'}</td><td class="ltr">${esc(s.number)}</td><td class="ltr"><b>${esc(s.pin)}</b></td><td>${esc(s.specialty)}</td><td>${s.governorate?esc(s.governorate):'<span class="muted">—</span>'}</td><td>${esc(s.grade)}</td>
       <td><div class="row" style="gap:4px;flex-wrap:nowrap"><button class="btn sm gold" data-card="${s.id}">🪪 بطاقة</button><button class="btn sm" data-ed="${s.id}">تعديل</button><button class="btn sm danger" data-dl="${s.id}">حذف</button></div></td></tr>`).join('')}</table>`:'<div class="empty">لا طلاب</div>';
     $('#stuN').textContent=`${vis.length} من ${list.length}`};
   const el=view(`<div class="spread"><h2 class="ttl ruqaa">الطلاب</h2><div class="row"><button class="btn pri" id="addS">＋ طالب</button><button class="btn gold" id="impS">📋 لصق من Excel</button><button class="btn" id="cards">🖨️ طباعة البطاقات</button><button class="btn" id="cardsZip">🗂️ صور كل البطاقات (ZIP)</button><button class="btn" id="csvS">📊 تصدير</button></div></div>
-   <div class="row" style="margin:8px 0"><input type="search" id="sq" placeholder="بحث بالاسم أو الرقم" value="${esc(STU_Q)}" style="max-width:260px"><select id="ss" style="max-width:200px"><option value="">كل الاختصاصات</option>${specList().map(s=>`<option ${s===STU_S?'selected':''}>${esc(s)}</option>`).join('')}</select><span class="muted" id="stuN"></span></div>
+   <div class="row" style="margin:8px 0"><input type="search" id="sq" placeholder="بحث بالاسم أو الرقم" value="${esc(STU_Q)}" style="max-width:260px"><select id="ss" style="max-width:200px"><option value="">كل الاختصاصات</option>${specList().map(s=>`<option ${s===STU_S?'selected':''}>${esc(s)}</option>`).join('')}</select><select id="sg" style="max-width:200px">${govOpts(STU_G,'كل المحافظات').replace('</option>','</option><option value="-" '+(STU_G==='-'?'selected':'')+'>بلا محافظة</option>')}</select><span class="muted" id="stuN"></span></div>
    <div class="note small">يدخل الطالب برقمه ورمزه السري. زرّ «🪪 بطاقة» يجهّز بطاقة دخول الطالب لتنسخ نصها أو تنزّلها صورة وترسلها له.</div><div class="tw" id="stuT"></div>`);
-  $('#sq').oninput=e=>{STU_Q=e.target.value;draw()};$('#ss').onchange=e=>{STU_S=e.target.value;draw()};draw();
+  $('#sq').oninput=e=>{STU_Q=e.target.value;draw()};$('#ss').onchange=e=>{STU_S=e.target.value;draw()};$('#sg').onchange=e=>{STU_G=e.target.value;draw()};draw();
   const nextNum=()=>String(Math.max(1000,...list.map(s=>+s.number||0))+1);
   const form=s=>modal({title:s?'تعديل طالب':'طالب جديد',body:`<form class="form"><label class="fld full"><span>الاسم الكامل</span><input type="text" name="full_name" value="${esc(s?s.full_name:'')}" required></label>
      <label class="fld"><span>رقم الطالب (للدخول)</span><input type="text" name="number" class="ltr" value="${esc(s?s.number:nextNum())}" required></label>
      <label class="fld"><span>الرمز السري</span><input type="text" name="pin" class="ltr" value="${esc(s?s.pin:newPin())}" required></label>
      <label class="fld"><span>الاختصاص</span><select name="specialty">${[...new Set([...specList(),...(s&&s.specialty?[s.specialty]:[])])].map(x=>`<option ${s&&s.specialty===x||!s&&STU_S===x?'selected':''}>${esc(x)}</option>`).join('')}</select></label>
+     <label class="fld"><span>المحافظة</span><select name="governorate">${govOpts(s?normGov(s.governorate):'')}</select></label>
      <label class="fld"><span>الصف (اختياري)</span><input type="text" name="grade" value="${esc(s?s.grade:'')}"></label>
      <label class="fld full"><span>ملاحظات</span><input type="text" name="notes" value="${esc(s?s.notes:'')}"></label>
      <label class="chk fld"><input type="checkbox" name="active" ${!s||s.active?'checked':''}> الحساب فعّال</label></form>`,
-    buttons:[{label:'حفظ',cls:'pri',onClick:async m=>{const f=$('form',m),v={id:s?s.id:uuid(),full_name:f.elements.full_name.value.trim(),number:digits(f.elements.number.value).trim(),pin:digits(f.elements.pin.value).trim(),specialty:f.elements.specialty.value,grade:f.elements.grade.value.trim(),notes:f.elements.notes.value.trim(),active:f.elements.active.checked};
+    buttons:[{label:'حفظ',cls:'pri',onClick:async m=>{const f=$('form',m),v={id:s?s.id:uuid(),full_name:f.elements.full_name.value.trim(),number:digits(f.elements.number.value).trim(),pin:digits(f.elements.pin.value).trim(),specialty:f.elements.specialty.value,governorate:f.elements.governorate.value,grade:f.elements.grade.value.trim(),notes:f.elements.notes.value.trim(),active:f.elements.active.checked};
       if(!v.full_name||!v.number||!v.pin){toast('الاسم والرقم والرمز مطلوبة','err');return false}await API.saveStudent(v);toast('حُفظ ✓');studentsView()}},{label:'إلغاء'}]});
   $('#addS').onclick=()=>form(null);
   el.addEventListener('click',async e=>{const cd=e.target.closest('[data-card]');if(cd){cardModal(list.find(s=>s.id===cd.dataset.card),()=>draw());return}
     const ed=e.target.closest('[data-ed]');if(ed){form(list.find(s=>s.id===ed.dataset.ed));return}
     const dl=e.target.closest('[data-dl]');if(dl){const s=list.find(x=>x.id===dl.dataset.dl);if(!await confirmBox(`حذف الطالب <b>${esc(s.full_name)}</b> مع كل محاولاته وصوره؟ لا يمكن التراجع.`,'حذف','danger solid'))return;
       try{await cleanupFolders(await API.folders(null,s.id,null));await API.deleteStudent(s.id);toast('حُذف الطالب');studentsView()}catch(err){toast(errMsg(err),'err')}}});
-  $('#impS').onclick=()=>modal({title:'إضافة طلاب من Excel',wide:true,body:`<p class="muted">انسخ الصفوف من Excel والصقها هنا، بهذا الترتيب للأعمدة:<br><b>الاسم · الرقم · الاختصاص · الصف · الرمز السري</b><br>الرقم والصف والرمز اختيارية: يُعطى الطالب بلا رقم رقماً جديداً، وبلا رمز رمزاً عشوائياً. الطالب الموجود برقمه نفسه تُحدَّث بياناته.</p><textarea id="pst" style="min-height:220px" placeholder="أحمد الخطيب	1001	الفيزياء	العاشر"></textarea><div id="pvw" class="muted small"></div>`,
+  $('#impS').onclick=()=>modal({title:'إضافة طلاب من Excel',wide:true,body:`<p class="muted">انسخ الصفوف من Excel والصقها هنا، بهذا الترتيب للأعمدة:<br><b>الاسم · الرقم · الاختصاص · الصف · الرمز السري · المحافظة</b><br>الرقم والصف والرمز اختيارية: يُعطى الطالب بلا رقم رقماً جديداً، وبلا رمز رمزاً عشوائياً. الطالب الموجود برقمه نفسه تُحدَّث بياناته.</p><textarea id="pst" style="min-height:220px" placeholder="أحمد الخطيب	1001	الفيزياء	العاشر"></textarea><div id="pvw" class="muted small"></div>`,
     onOpen:m=>{$('#pst',m).oninput=()=>{const r=parseRows($('#pst',m).value);$('#pvw',m).textContent=r.length?`جاهز للإضافة: ${r.length}`:''}},
     buttons:[{label:'إضافة',cls:'pri',onClick:async m=>{const rows=[...new Map(parseRows($('#pst',m).value).map((r,i)=>[r.number||'#'+i,r])).values()];if(!rows.length){toast('لم أجد صفوفاً','err');return false}
       let n=Math.max(1000,...list.map(s=>+s.number||0));const known=new Map(list.map(s=>[String(s.number),s]));
-      const out=rows.map(r=>{const num=r.number||String(++n),old=known.get(num);return{id:old?old.id:uuid(),full_name:r.name,number:num,specialty:r.spec||(old&&old.specialty)||STU_S||'',grade:r.grade||(old&&old.grade)||'',pin:r.pin||(old&&old.pin)||newPin(),notes:old?old.notes:'',active:true}});
+      const out=rows.map(r=>{const num=r.number||String(++n),old=known.get(num);return{id:old?old.id:uuid(),full_name:r.name,number:num,specialty:r.spec||(old&&old.specialty)||STU_S||'',grade:r.grade||(old&&old.grade)||'',pin:r.pin||(old&&old.pin)||newPin(),governorate:r.gov||(old&&old.governorate)||'',notes:old?old.notes:'',active:true}});
       await API.saveStudents(out);toast(`تمت إضافة الطلاب أو تحديثهم: ${out.length} ✓`);studentsView()}},{label:'إلغاء'}]});
   $('#csvS').onclick=()=>{const q=v=>{v=v==null?'':String(v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
-    download(new Blob(['﻿'+[['الاسم','الرقم','الرمز السري','الاختصاص','الصف'].join(','),...list.map(s=>[s.full_name,s.number,s.pin,s.specialty,s.grade].map(q).join(','))].join('\r\n')],{type:'text/csv;charset=utf-8'}),'الطلاب.csv')};
+    download(new Blob(['﻿'+[['الاسم','الرقم','الرمز السري','الاختصاص','المحافظة','الصف'].join(','),...list.map(s=>[s.full_name,s.number,s.pin,s.specialty,s.governorate||'',s.grade].map(q).join(','))].join('\r\n')],{type:'text/csv;charset=utf-8'}),'الطلاب.csv')};
   $('#cardsZip').onclick=ev=>{const q=digits(STU_Q).trim();cardsZip(list.filter(s=>s.active&&(!STU_S||s.specialty===STU_S)&&(!q||s.full_name.includes(q)||String(s.number).includes(q))),ev.currentTarget)};
   $('#cards').onclick=()=>{const q=digits(STU_Q).trim(),vis=list.filter(s=>s.active&&(!STU_S||s.specialty===STU_S)&&(!q||s.full_name.includes(q)||String(s.number).includes(q)));
     const url=location.href.split('#')[0],w=window.open('','_blank');if(!w){toast('اسمح بالنوافذ المنبثقة لطباعة البطاقات','err');return}
     w.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>بطاقات الدخول</title><style>body{font-family:"Noto Naskh Arabic",Tahoma,sans-serif;margin:10mm}.g{display:grid;grid-template-columns:1fr 1fr;gap:6mm}.c{border:1.5px dashed #b9862c;border-radius:10px;padding:5mm 6mm;break-inside:avoid}.c h4{margin:0 0 2mm;color:#1d4a38;font-size:15pt}.c p{margin:1mm 0;font-size:12pt}.c b{font-family:monospace;font-size:15pt;direction:ltr;display:inline-block}.u{font-size:9.5pt;color:#555;direction:ltr;text-align:left;word-break:break-all}</style></head><body><div class="g">${vis.map(s=>`<div class="c"><h4>${esc(s.full_name)}</h4><p>${esc(s.specialty)}</p><p>رقم الطالب: <b>${esc(s.number)}</b></p><p>الرمز السري: <b>${esc(s.pin)}</b></p><p class="u">${esc(url)}</p></div>`).join('')}</div><script>setTimeout(()=>print(),400)<\/script></body></html>`);w.document.close()}}
 function parseRows(txt){return String(txt||'').split(/\r?\n/).map(l=>l.trim()).filter(Boolean).map(l=>{const c=(l.includes('\t')?l.split('\t'):l.split(/[,،;]/)).map(x=>x.trim());
-  const name=c[0]||'';if(!name||/^(الاسم|الإسم|name)$/i.test(name))return null;return{name,number:digits(c[1]||'').replace(/\s/g,''),spec:c[2]||'',grade:c[3]||'',pin:digits(c[4]||'').replace(/\s/g,'')}}).filter(Boolean)}
+  const name=c[0]||'';if(!name||/^(الاسم|الإسم|name)$/i.test(name))return null;return{name,number:digits(c[1]||'').replace(/\s/g,''),spec:c[2]||'',grade:c[3]||'',pin:digits(c[4]||'').replace(/\s/g,''),gov:normGov(c[5]||'')}}).filter(Boolean)}
 
 /* ---------- الإعدادات ---------- */
 async function settingsView(){const gen=curGen();adminBar('settings');const s=await API.settings();if(gen!==curGen())return;const url=location.href.split('#')[0];
@@ -1080,6 +1129,398 @@ async function zipAll(){const e=RES.exam,rows=RES.rows.filter(r=>r.attempt&&r.at
     const blob=await zip.generateAsync({type:'blob',compression:'STORE'});download(blob,safeName(e.title)+' - صور الطلاب.zip');ov.remove();
     toast(fails.length?`تمّ، وتعذّر ملف: ${fails.join('، ')}`:`نُزّل ${rows.length} ملف PDF ✓`,fails.length?'err':'')}
   catch(err){ov.remove();toast(errMsg(err),'err')}}
+
+/* ---------- ملاءمة الصيغ والجداول والصور لعرض الشاشة (الموبايل) ----------
+   تعمل داخل ملف الاختبار (تُحقن فيه) وفي صفحات المنصة. الصيغة العريضة تُصغَّر حتى تتسع،
+   فإن بقيت أعرض من الشاشة صارت تُسحب أفقياً من بدايتها مع تلميح «اسحب». */
+function olympFit(){
+  if(window.__olympFit)return;window.__olympFit=1;
+  var d=document,MIN=0.6,done=[],busy=false,t=null,obs=null;
+  function addCss(){if(d.getElementById('olymp-fit-css')||!(d.head||d.body))return;var s=d.createElement('style');s.id='olymp-fit-css';
+    s.textContent='img,video,canvas{max-width:100%}img{height:auto}pre{white-space:pre-wrap;overflow-wrap:anywhere}p,li,td,th,label{overflow-wrap:break-word}'+
+    '.olymp-fx{overflow-x:auto!important;overflow-y:hidden!important;max-width:100%;direction:ltr;-webkit-overflow-scrolling:touch}'+
+    '.olymp-fx .katex-display,.olymp-fx .katex{text-align:left!important}.olymp-fxi{direction:ltr;text-align:left}'+
+    '.olymp-fxi{display:inline-block;max-width:100%;overflow-x:auto;overflow-y:hidden;vertical-align:middle;-webkit-overflow-scrolling:touch}'+
+    '.olymp-fxh{display:block;text-align:center;font:12px/1.6 Tahoma,Arial,sans-serif;color:#8a7a55;margin:0 0 6px;direction:rtl}'+
+    '.olymp-tw{overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch}';
+    (d.head||d.body).appendChild(s)}
+  function blockOf(el){var p=el.parentElement;while(p&&p!==d.body){var ds=getComputedStyle(p).display;if(ds&&ds.indexOf('inline')!==0&&ds!=='contents')return p;p=p.parentElement}return d.body}
+  function natural(k){var h=k.querySelector('.katex-html')||k,kids=h.children,l=1e9,r=-1e9,i,b;
+    for(i=0;i<kids.length;i++){b=kids[i].getBoundingClientRect();if(b.width){l=Math.min(l,b.left);r=Math.max(r,b.right)}}
+    if(r<l){b=h.getBoundingClientRect();return b.width}return r-l}
+  function inner(box){var cs=getComputedStyle(box);return box.clientWidth-(parseFloat(cs.paddingLeft)||0)-(parseFloat(cs.paddingRight)||0)}
+  function reset(){done.forEach(function(x){x.k.style.fontSize=x.fs;if(x.box){x.box.classList.remove('olymp-fx');if(x.box.scrollLeft)x.box.scrollLeft=0}
+      if(x.inl)x.k.classList.remove('olymp-fxi');if(x.hint&&x.hint.parentNode)x.hint.parentNode.removeChild(x.hint)});done=[]}
+  function hint(box){var h=d.createElement('span');h.className='olymp-fxh';h.textContent='↔ اسحب الصيغة أفقياً لرؤيتها كاملة';box.parentNode.insertBefore(h,box.nextSibling);return h}
+  function fitKatex(k){var disp=k.parentElement&&k.parentElement.classList.contains('katex-display');var box=disp?k.parentElement:blockOf(k);
+    var avail=inner(disp?(box.parentElement&&getComputedStyle(box).display.indexOf('inline')===0?blockOf(box):box):box);if(avail<40)return;
+    var need=natural(k);if(need<=avail+1)return;
+    var rec={k:k,fs:k.style.fontSize};done.push(rec);var cur=parseFloat(getComputedStyle(k).fontSize)||16,s=avail/need*0.98;
+    if(s>=MIN){k.style.fontSize=(cur*s)+'px';if(natural(k)<=avail+1)return}
+    k.style.fontSize=(cur*MIN)+'px';
+    if(disp){var sb=box.parentElement&&/\bdisp\b/.test(box.parentElement.className)&&box.parentElement.children.length===1?box.parentElement:box;
+      sb.classList.add('olymp-fx');rec.box=sb;rec.hint=hint(sb)}
+    else{k.classList.add('olymp-fxi');rec.inl=true}}
+  function fitTables(){var ts=d.querySelectorAll('table'),i,tb,p,w;for(i=0;i<ts.length;i++){tb=ts[i];p=tb.parentElement;if(!p||p.classList.contains('olymp-tw')||tb.closest('.katex'))continue;
+      if(tb.scrollWidth>inner(p)+2){w=d.createElement('div');w.className='olymp-tw';p.insertBefore(w,tb);w.appendChild(tb)}}}
+  function run(){if(busy||!d.body)return;busy=true;if(obs)obs.disconnect();
+    try{addCss();reset();var ks=d.querySelectorAll('.katex'),i;for(i=0;i<ks.length;i++){if(!ks[i].parentElement||ks[i].parentElement.closest('.katex'))continue;try{fitKatex(ks[i])}catch(e){}}fitTables()}catch(e){}
+    busy=false;if(obs)obs.observe(d.body,{childList:true,subtree:true,attributes:true,attributeFilter:['class','hidden','open']})}
+  function later(ms){clearTimeout(t);t=setTimeout(run,ms||200)}
+  function rel(n){return n&&n.nodeType===1&&(n.matches('.katex,table')||n.querySelector('.katex,table'))}
+  if(window.MutationObserver)obs=new MutationObserver(function(ms){if(busy)return;for(var i=0;i<ms.length;i++){var m=ms[i];
+      if(m.type==='attributes'?rel(m.target):Array.prototype.some.call(m.addedNodes,rel)){later(250);return}}});
+  var lastW=window.innerWidth;
+  if(d.readyState==='loading')d.addEventListener('DOMContentLoaded',function(){run()});else run();
+  window.addEventListener('load',function(){later(50)});window.addEventListener('resize',function(){if(window.innerWidth!==lastW){lastW=window.innerWidth;later(150)}});
+  if(d.fonts&&d.fonts.ready)d.fonts.ready.then(function(){later(50)});
+  setTimeout(run,1200);
+  window.olympFitNow=run}
+
+
+/* =====================================================================
+   المحافظات، الحلول، ملاءمة الشاشة
+   ===================================================================== */
+const GOVS=['دمشق','ريف دمشق','حلب','حمص','حماة','اللاذقية','طرطوس','إدلب','درعا','السويداء','القنيطرة','دير الزور','الرقة','الحسكة'];
+// يقبل الكتابات الشائعة: حماه، ادلب، ديرالزور، الرقه، ريف الشام...
+function normGov(s){s=String(s||'').trim();if(!s)return'';const k=x=>x.replace(/[أإآ]/g,'ا').replace(/ة\b|ه\b/g,'ه').replace(/^محافظة\s*/,'').replace(/\s+/g,'');
+  const v=k(s);return GOVS.find(g=>k(g)===v)||({'الشام':'دمشق','ريفالشام':'ريف دمشق','ديرالزور':'دير الزور','دير':'دير الزور','الرقه':'الرقة','رقه':'الرقة','الحسكه':'الحسكة','حسكه':'الحسكة','حماه':'حماة','ادلب':'إدلب','اللاذقيه':'اللاذقية','لاذقيه':'اللاذقية','سويداء':'السويداء','قنيطره':'القنيطرة'})[v]||''}
+const govOpts=(v,empty)=>`<option value="">${empty||'— المحافظة —'}</option>${GOVS.map(g=>`<option ${g===v?'selected':''}>${g}</option>`).join('')}`;
+const SOL_OPT={end:'بعد انتهاء موعد الاختبار',submit:'فور تسليم ورقته',graded:'بعد تصحيح ورقته',never:'لا يراها'};
+const solWhen=e=>e.sol_mode==='end'?`بعد انتهاء موعد الاختبار${e.open_to?' '+fmtDT(e.open_to):''}`:e.sol_mode==='graded'?'بعد تصحيح ورقتك':e.sol_mode==='submit'?'بعد التسليم':'';
+// تحويل جواب مكتوب إلى عدد (أرقام عربية، فاصلة عشرية، كسر a/b)
+function parseNum(v){v=digits(String(v??'')).replace(/[٫،,]/g,'.').replace(/[−–]/g,'-').replace(/\s/g,'');if(!v)return null;
+  const f=/^(-?\d+(?:\.\d+)?)\/(\d+(?:\.\d+)?)$/.exec(v);if(f&&+f[2])return +f[1]/+f[2];return /^-?\d+(\.\d+)?$/.test(v)?+v:null}
+const FIT_TAG='<script id="olymp-fit">('+olympFit.toString()+')();<\/script>';
+function injectFit(h){h=String(h||'');if(/id=["']olymp-fit["']/.test(h))return h;const i=h.toLowerCase().lastIndexOf('</body>');return i<0?h+FIT_TAG:h.slice(0,i)+FIT_TAG+h.slice(i)}
+// يعيد مفتاح الأجوبة إلى الملف (لتنزيل الاختبار كاملاً)
+function joinKey(h,key){h=String(h||'');if(!keyCount(key)||KEY_RE.test(h))return h;const tag=`<script type="application/json" id="olymp-answer-key">${JSON.stringify(key).replace(/</g,'\\u003c')}<\/script>\n`;
+  const i=h.toLowerCase().lastIndexOf('</body>');return i<0?h+tag:h.slice(0,i)+tag+h.slice(i)}
+// ارتفاع إطار الاختبار = ما يظهر من الشاشة تحت الشريط الأخضر (فلا تختفي أسفل الأسئلة على الموبايل)
+function sizeFrame(){const f=$('#xf')||$('#rvf');if(!f)return;const b=$('#bar'),bh=b?b.getBoundingClientRect().height:56;
+  f.style.height=Math.max(360,Math.round(window.innerHeight-bh-(f.id==='rvf'?8:0)))+'px'}
+window.addEventListener('resize',()=>sizeFrame());window.addEventListener('orientationchange',()=>setTimeout(sizeFrame,300));
+if(window.ResizeObserver){const ro=new ResizeObserver(()=>sizeFrame());document.addEventListener('DOMContentLoaded',()=>{const b=$('#bar');if(b)ro.observe(b)});const b0=document.getElementById('bar');if(b0)ro.observe(b0)}
+const dataUrlBlob=u=>{const m=/^data:([^;,]*)(;base64)?,(.*)$/s.exec(u||'');if(!m)return new Blob([]);const raw=m[2]?atob(m[3]):decodeURIComponent(m[3]);const a=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)a[i]=raw.charCodeAt(i);return new Blob([a],{type:m[1]||'application/octet-stream'})};
+const fileReadUrl=f=>new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=()=>rej(new Error('تعذّرت قراءة الملف'));r.readAsDataURL(f)});
+const fileIcon=m=>/pdf/.test(m)?'📕':/^image/.test(m)?'🖼️':/html/.test(m)?'🌐':'📄';
+const fSize=n=>n>1048576?(Math.round(n/104857.6)/10)+' MB':Math.max(1,Math.round(n/1024))+' KB';
+// نص LaTeX بسيط إلى نص مقروء (لملف PDF فقط)
+function texPlain(s){s=String(s||'');for(let i=0;i<4;i++)s=s.replace(/\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}/g,'($1)/($2)').replace(/\\sqrt\{([^{}]*)\}/g,'√($1)');
+  const M={cdot:'·',times:'×',div:'÷',le:'≤',leq:'≤',ge:'≥',geq:'≥',ne:'≠',neq:'≠',pm:'±',infty:'∞',pi:'π',alpha:'α',beta:'β',gamma:'γ',theta:'θ',lambda:'λ',sum:'∑',cdots:'…',ldots:'…',dots:'…',to:'→',Rightarrow:'⇒',in:'∈',angle:'∠',circ:'°',degree:'°',quad:' ',qquad:'  '};
+  return s.replace(/\$\$?|\\\(|\\\)|\\\[|\\\]/g,'').replace(/\\left|\\right|\\displaystyle|\\,|\;|\\!/g,'').replace(/\\([a-zA-Z]+)/g,(m,w)=>M[w]!=null?M[w]:w).replace(/\^\{([^{}]*)\}/g,'^($1)').replace(/_\{([^{}]*)\}/g,'_$1').replace(/[{}]/g,'').replace(/[ \t]+/g,' ')}
+
+
+/* =====================================================================
+   تقرير الطالب لكل اختبار: علامته وأجوبته وأخطاؤه والأسئلة والحلول
+   ===================================================================== */
+// شكل موحّد للتقرير، من صفحة الطالب أو من نتائج المشرف
+function repFromStudent(r){const a=r.attempt||{};return{exam:r.exam,student:r.student,a,ans:a.answers||{},content:r.content||null,sols:r.solutions||null,files:r.files||null,canSol:!!a.can_sol,staff:false}}
+function repFromAdmin(e,row){const a=row.attempt||{},key=e.answer_key||{},det=a.details&&typeof a.details==='object'?a.details:{},ans={};
+  new Set([...Object.keys(det),...Object.keys(key)]).forEach(k=>{const x=det[k]&&typeof det[k]==='object'?det[k]:{},y=key[k];
+    ans[k]={v:x.v,g:y?(x.g===true||x.g==='true'):x.g,c:y?String(y.a):x.c,p:y?y.p:undefined}});
+  const P=e.problems||[];return{exam:e,student:row.student,a:{...a,graded:!!a.graded_at},ans,content:null,
+    sols:P.map((p,i)=>({sol:(e.sol||[])[i]||'',imgs:(e.sol_imgs||[])[i]||[]})),files:e.files||[],canSol:true,staff:true}}
+const numKey=(a,b)=>(+a&&+b)?(+a)-(+b):String(a).localeCompare(String(b),'ar',{numeric:true});
+function repRows(R){const P=R.exam.problems||[],ans=R.ans||{},rv=R.a.graded?(R.a.review||{}):{};
+  const keys=P.map((p,i)=>String(i+1));Object.keys(ans).sort(numKey).forEach(k=>{if(!keys.includes(k))keys.push(k)});
+  return keys.map(k=>{const p=/^\d+$/.test(k)?P[+k-1]:null,x=ans[k]||{},g=rv[k]||null,has=Object.prototype.hasOwnProperty.call(ans,k);
+    return{k,t:p?(p.t||'المسألة '+k):'المطلب '+k,max:p?p.max:null,keyed:has,v:x.v==null?'':String(x.v),c:x.c==null?'':String(x.c),ok:x.g===true?true:x.g===false?false:null,pts:x.p,score:g&&g.score!=null?g.score:null,note:g&&g.note||''}})}
+function repSummary(R){const rows=repRows(R),a=R.a;
+  const wrong=rows.filter(r=>r.ok===false),right=rows.filter(r=>r.ok===true),keyed=rows.filter(r=>r.ok!==null);
+  let main=null;if(a.graded&&a.score!=null)main={s:a.score,m:a.max_score,lbl:'العلامة النهائية'};else if(a.auto_score!=null)main={s:a.auto_score,m:a.auto_max,lbl:'علامة الأجوبة النهائية'};
+  return{rows,wrong,right,keyed,main,showC:rows.some(r=>r.c),showOk:keyed.length>0,showSc:rows.some(r=>r.score!=null||(r.ok!==null&&r.pts!=null)),showNote:rows.some(r=>r.note)}}
+const rowMark=r=>r.score!=null?`${fN(r.score)} / ${fN(r.max)}`:(r.ok!==null&&r.pts!=null?`${fN(r.ok?r.pts:0)} / ${fN(r.pts)}`:'');
+const okBadge=r=>r.ok===true?'<span class="badge b-ok">✓ صحيح</span>':r.ok===false?(r.v?'<span class="badge b-red">✗ خطأ</span>':'<span class="badge b-red">لم تُجب</span>'):'';
+function repTable(S,staff){const you=staff?'جواب الطالب':'جوابك';return `<div class="tw"><table class="tbl rept"><tr><th>المسألة</th>${S.rows.some(r=>r.keyed)?`<th>${you}</th>`:''}${S.showC?'<th>الجواب الصحيح</th>':''}${S.showOk?'<th>النتيجة</th>':''}${S.showSc?'<th>العلامة</th>':''}${S.showNote?'<th>ملاحظة المدرّس</th>':''}</tr>
+  ${S.rows.map(r=>`<tr class="${r.ok===false?'wrong':''}"><td>${esc(r.t)}</td>${S.rows.some(x=>x.keyed)?`<td class="ans">${r.keyed?esc(r.v||'—'):''}</td>`:''}${S.showC?`<td class="ans">${esc(r.c)}</td>`:''}${S.showOk?`<td>${okBadge(r)}</td>`:''}${S.showSc?`<td class="ans">${rowMark(r)}</td>`:''}${S.showNote?`<td>${richText(r.note)}</td>`:''}</tr>`).join('')}</table></div>`}
+async function reportView(examId){const gen=curGen();view('<div class="loading"><span class="spin"></span> جارٍ تجهيز التقرير…</div>');
+  const r=await API.report(examId);if(gen!==curGen())return;studentBar(r.student);
+  if(r.attempt.status==='started'){location.hash='#/exam/'+examId;return}
+  const R=repFromStudent(r),e=R.exam,a=R.a,S=repSummary(R),P=e.problems||[],ph=a.photos||{},rv=a.graded?(a.review||{}):{};
+  const pct=S.main&&+S.main.m?Math.round(100*S.main.s/S.main.m):null;
+  const photosRow=k=>{const l=ph[k]||[];return l.length?`<div class="phgrid">${l.map((f,j)=>`<div class="phimg"><img data-ph="${esc(f.path)}" data-rv="${k}" data-j="${j}" alt=""></div>`).join('')}</div>`:''};
+  const solOf=i=>{const s=R.sols&&R.sols[i];return s&&(s.sol||(s.imgs||[]).length)?`<div class="sol"><h4>✔️ الحل</h4>${s.sol?`<div class="stmt" style="padding:0">${richText(s.sol)}</div>`:''}${(s.imgs||[]).map(u=>`<img class="solimg" src="${esc(u)}" alt="">`).join('')}</div>`:''};
+  const solNote=!R.canSol&&e.sol_mode!=='never'&&e.has_sol?`<div class="note">🔒 تظهر هنا الحلول والأجوبة الصحيحة ${esc(solWhen(e))}.</div>`:'';
+  const C=R.content||[];
+  const probSecs=e.kind==='problems'&&(C.length||R.sols)?P.map((p,i)=>{const k=String(i+1),row=S.rows.find(x=>x.k===k)||{},c=C[i]||{};
+    return `<section class="problem"><div class="phead"><span class="num">${k}</span><b>${esc(p.t||('المسألة '+k))}</b>${okBadge(row)}<span class="marks">${row.score!=null?fN(row.score)+' / ':''}${fN(p.max)} درجة</span></div>
+      ${c.text||(c.imgs||[]).length?`<div class="stmt">${richText(c.text)}${(c.imgs||[]).map(u=>`<img src="${esc(u)}" alt="">`).join('')}</div>`:''}
+      ${row.keyed?`<div class="ansbox"><b>جوابك:</b> <span class="ltr">${esc(row.v||'—')}</span>${row.c?` · <b>الجواب الصحيح:</b> <span class="ltr">${esc(row.c)}</span>`:''}</div>`:''}
+      ${row.note?`<div class="ansbox"><b>ملاحظة المدرّس:</b> ${richText(row.note)}</div>`:''}
+      ${(ph[k]||[]).length?`<div class="phrow"><div class="muted small">صور حلّك:</div>${photosRow(k)}</div>`:''}${solOf(i)}</section>`}).join(''):'';
+  const el=view(`<div class="spread"><h2 class="ttl ruqaa">تقرير: ${esc(e.title)}</h2><div class="row"><button class="btn gold" id="repPdf">⬇️ تنزيل التقرير PDF</button><a class="btn" href="#/">اختباراتي</a></div></div>
+   <div class="muted">${esc(R.student.full_name)} · رقم ${esc(R.student.number)}${R.student.governorate?' · '+esc(R.student.governorate):''} · سلّمت ${esc(fmtDT(a.submitted_at))}${a.late?' <span class="badge b-red">بعد الوقت</span>':''}</div>
+   <div class="card">${S.main?`<div class="spread"><div>${S.main.lbl}<br><span class="big">${fN(S.main.s)} / ${fN(S.main.m)}</span></div>${pct!=null?`<div class="big" style="font-size:28px">${pct}%</div>`:''}</div><div class="prog" style="margin-top:8px"><i style="width:${pct||0}%"></i></div>`
+      :'<div>العلامة: <b>بانتظار التصحيح</b></div>'}
+     ${a.graded&&a.auto_score!=null&&S.main&&S.main.lbl!=='علامة الأجوبة النهائية'?`<div class="muted small" style="margin-top:6px">علامة الأجوبة النهائية: ${fN(a.auto_score)} / ${fN(a.auto_max)}</div>`:''}
+     ${!a.graded&&S.main&&e.photos?'<div class="muted small" style="margin-top:6px">يضع المدرّس العلامة النهائية بعد تصحيح صور حلّك.</div>':''}
+     ${S.showOk?`<div class="row" style="margin-top:10px"><span class="badge b-ok">صحيح ${S.right.length}</span><span class="badge b-red">خطأ أو بلا جواب ${S.wrong.length}</span><span class="badge">من ${S.keyed.length}</span></div>`:''}
+     ${S.wrong.length?`<div class="note red" style="margin-top:10px"><b>أخطاؤك:</b> ${S.wrong.map(r=>esc(r.t)).join('، ')}</div>`:(S.showOk?'<div class="note ok" style="margin-top:10px">أحسنت، كل أجوبتك النهائية صحيحة ✓</div>':'')}
+     ${rv._note?`<div class="note" style="margin-top:10px"><b>ملاحظة المدرّس:</b> ${richText(rv._note)}</div>`:''}</div>
+   ${solNote}
+   ${S.rows.length&&(S.showOk||S.showSc||S.rows.some(r=>r.keyed))?repTable(S):''}
+   ${(R.files||[]).length?`<div class="card"><h3>📎 الحلول وسلّم التصحيح</h3><div class="files">${R.files.map(f=>`<button class="btn" data-file="${f.id}">${fileIcon(f.mime)} ${esc(f.name)} <small class="muted">${fSize(f.size)}</small></button>`).join('')}</div></div>`:''}
+   ${e.kind==='html'&&a.can_review?`<div class="card"><h3>📖 أسئلة الاختبار</h3><p class="muted small" style="margin:0 0 8px">افتح ورقة الأسئلة كما كانت، للقراءة فقط.</p><a class="btn pri" href="#/review/${e.id}">مراجعة الأسئلة</a></div>`:''}
+   ${e.kind==='problems'&&!C.length&&!R.sols&&e.review_mode!=='never'?`<div class="note">تُتاح أسئلة الاختبار هنا ${e.review_mode==='end'?'بعد انتهاء موعد الاختبار':'بعد التسليم'}.</div>`:''}
+   ${probSecs}
+   ${e.kind!=='problems'&&a.photo_count?`<div class="card"><h3>صور حلّك</h3>${P.map((p,i)=>(ph[String(i+1)]||[]).length?`<div class="phrh"><b>${esc(p.t||('المسألة '+(i+1)))}</b></div>${photosRow(String(i+1))}`:'').join('')}${Object.keys(ph).filter(k=>!(+k>=1&&+k<=P.length)).map(k=>photosRow(k)).join('')}</div>`:''}
+   ${e.kind!=='problems'&&R.sols&&R.sols.some(s=>s.sol||(s.imgs||[]).length)?`<h3 style="color:var(--green)">الحلول</h3>${P.map((p,i)=>solOf(i)?`<section class="problem"><div class="phead"><span class="num">${i+1}</span><b>${esc(p.t||('المسألة '+(i+1)))}</b></div>${solOf(i)}</section>`:'').join('')}`:''}
+   <div class="row" style="margin-top:14px"><a class="btn" href="#/">العودة إلى اختباراتي</a></div>`);
+  mathify(el);loadThumbs(el);
+  el.addEventListener('click',async ev=>{const i=ev.target.closest('img[data-rv]');if(i){const k=i.dataset.rv;lightbox((ph[k]||[]).map(f=>f.path),+i.dataset.j,(P[+k-1]||{}).t||'');return}
+    const fb=ev.target.closest('[data-file]');if(fb){fb.disabled=true;try{const f=await API.myFile(e.id,fb.dataset.file);openFile(f)}catch(err){toast(errMsg(err),'err')}finally{fb.disabled=false}}});
+  $('#repPdf',el).onclick=ev=>reportPdf(R,ev.currentTarget)}
+// تنزيل ملف حل محفوظ (data URL)
+function openFile(f){if(!f||!f.data)return;download(dataUrlBlob(f.data),f.name||'ملف')}
+
+/* ---------- ملف PDF للتقرير (يُرسم على canvas لأن jsPDF لا يرسم العربية) ---------- */
+function pageCanvas(){const c=document.createElement('canvas');c.width=1240;c.height=1754;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,1240,1754);
+  x.fillStyle='#1d4a38';x.fillRect(0,0,1240,14);x.fillStyle='#b9862c';x.fillRect(0,14,1240,5);x.direction='rtl';x.textBaseline='alphabetic';return{c,x}}
+async function buildReportPdf(R,onStep){await loadScript(CDN.jspdf);await pdfFonts();const {jsPDF}=window.jspdf,e=R.exam,st=R.student,a=R.a,S=repSummary(R),P=e.problems||[];
+  const W=1240,H=1754,M=110,pages=[];let pg=null,x=null,y=0;
+  const np=()=>{pg=pageCanvas();x=pg.x;pages.push(pg.c);y=80;x.textAlign='center';x.fillStyle='#999';x.font=`400 20px ${PDF_FONT}`;x.fillText(`${st.full_name} · ${e.title}`.slice(0,90),W/2,52);y=90};
+  const need=h=>{if(y+h>H-90)np()};
+  const T=(t,X,Y,font,col,al,dir)=>{x.font=font;x.fillStyle=col||'#222';x.textAlign=al||'right';x.direction=dir||'rtl';x.fillText(t,X,Y)};
+  const para=(t,font,col,lh)=>{x.font=font;for(const l of wrapLines(x,t,W-2*M)){need(lh);T(l,W-M,y,font,col);y+=lh}};
+  np();y=60;
+  const lg=logoImg();if(lg&&lg.complete&&lg.naturalWidth){const h=120,w=h*lg.naturalWidth/lg.naturalHeight;x.drawImage(lg,(W-w)/2,y,w,h)}y+=170;
+  T(SETTINGS.title||'منصة الاختبارات',W/2,y,`700 46px "Aref Ruqaa",${PDF_FONT}`,'#1d4a38','center');y+=46;
+  T('مكتب الأولمبياد العلمي السوري · درعا'+(SETTINGS.season?' · '+SETTINGS.season:''),W/2,y,`400 24px ${PDF_FONT}`,'#6b5a3a','center');y+=70;
+  x.font=`700 40px ${PDF_FONT}`;wrapLines(x,'تقرير اختبار: '+e.title,W-200).forEach(l=>{T(l,W/2,y,`700 40px ${PDF_FONT}`,'#222','center');y+=54});y+=10;
+  x.strokeStyle='#b9862c';x.lineWidth=2;x.strokeRect(M,y,W-2*M,150);
+  T(st.full_name,W-M-30,y+56,`700 36px ${PDF_FONT}`,'#1d4a38');
+  T([`رقم الطالب: ${st.number}`,st.specialty,st.governorate].filter(Boolean).join('    ·    '),W-M-30,y+100,`400 26px ${PDF_FONT}`,'#333');
+  T(`التسليم: ${a.submitted_at?fmtDT(a.submitted_at):'—'}${a.late?' (بعد الوقت)':''}`,W-M-30,y+136,`400 24px ${PDF_FONT}`,'#555');y+=190;
+  if(S.main){x.fillStyle='#e2f1e6';x.fillRect(M,y,W-2*M,110);T(S.main.lbl,W-M-30,y+68,`700 32px ${PDF_FONT}`,'#176842');
+    T(`${fN(S.main.s)} / ${fN(S.main.m)}${+S.main.m?`   (${Math.round(100*S.main.s/S.main.m)}%)`:''}`,M+30,y+72,`700 46px ${PDF_FONT}`,'#176842','left','ltr');y+=140}
+  else{T('العلامة: بانتظار التصحيح',W/2,y+40,`700 32px ${PDF_FONT}`,'#6b5a3a','center');y+=80}
+  if(S.showOk){T(`صحيح ${S.right.length} · خطأ أو بلا جواب ${S.wrong.length} · من ${S.keyed.length}`,W/2,y,`400 26px ${PDF_FONT}`,'#333','center');y+=50}
+  // الجدول
+  const hasV=S.rows.some(r=>r.keyed),cols=[];let cx=W-M;const add=(k,lbl,w)=>{cols.push({k,lbl,r:cx,w});cx-=w};
+  add('t','المسألة',hasV?330:560);if(hasV)add('v',R.staff?'جواب الطالب':'جوابك',200);if(S.showC)add('c','الجواب الصحيح',200);if(S.showOk)add('ok','النتيجة',120);if(S.showSc)add('sc','العلامة',W-2*M-cols.reduce((s,c)=>s+c.w,0));
+  const head=()=>{need(110);x.fillStyle='#1d4a38';x.fillRect(M,y,W-2*M,54);cols.forEach(c=>T(c.lbl,c.r-c.w/2,y+36,`700 24px ${PDF_FONT}`,'#fff','center'));y+=54};
+  if(S.rows.length&&cols.length>1){head();S.rows.forEach((r,i)=>{if(y+52>H-90){np();head()}x.fillStyle=r.ok===false?'#fbeaea':(i%2?'#fbf6ea':'#fff');x.fillRect(M,y,W-2*M,52);
+    cols.forEach(c=>{let v='',col='#222',dir='rtl';if(c.k==='t')v=r.t;else if(c.k==='v'){v=r.keyed?(r.v||'—'):'';dir='ltr'}else if(c.k==='c'){v=r.c;dir='ltr';col='#176842'}
+      else if(c.k==='ok'){v=r.ok===true?'صحيح':r.ok===false?(r.v?'خطأ':'لم يُجب'):'';col=r.ok?'#176842':'#a63131'}else if(c.k==='sc'){v=rowMark(r);dir='ltr'}
+      x.font=`400 24px ${PDF_FONT}`;while(v&&x.measureText(v).width>c.w-16)v=v.slice(0,-2);T(v,c.r-c.w/2,y+35,`400 24px ${PDF_FONT}`,col,'center',dir)});y+=52});
+    x.strokeStyle='#d8c9a3';x.lineWidth=1;y+=30}
+  const notes=[];S.rows.forEach(r=>{if(r.note)notes.push(`${r.t}: ${r.note}`)});const rv=a.graded?(a.review||{}):{};if(rv._note)notes.push(rv._note);
+  if(notes.length){need(80);T('ملاحظات المدرّس',W-M,y+10,`700 30px ${PDF_FONT}`,'#1d4a38');y+=56;notes.forEach(n=>{para(n,`400 25px ${PDF_FONT}`,'#333',38);y+=8})}
+  if(S.wrong.length){need(80);y+=10;para('الأخطاء: '+S.wrong.map(r=>r.t).join('، '),`700 26px ${PDF_FONT}`,'#a63131',40)}
+  const sols=R.sols&&R.sols.some(s=>s&&s.sol)?R.sols:null;
+  if(sols){need(90);y+=20;T('الحلول',W-M,y,`700 32px ${PDF_FONT}`,'#176842');y+=50;
+    sols.forEach((s,i)=>{if(!s||!s.sol)return;need(80);T((P[i]&&P[i].t)||('المسألة '+(i+1)),W-M,y,`700 26px ${PDF_FONT}`,'#1d4a38');y+=40;para(texPlain(s.sol),`400 24px ${PDF_FONT}`,'#333',36);y+=14})}
+  if(!R.canSol&&!R.staff&&e.has_sol&&e.sol_mode!=='never'){need(60);y+=10;para('تظهر الحلول والأجوبة الصحيحة '+solWhen(e)+'.',`400 24px ${PDF_FONT}`,'#6b5a3a',36)}
+  const doc=new jsPDF({unit:'mm',format:'a4',orientation:'portrait',compress:true});doc.setProperties({title:`تقرير ${e.title} - ${st.full_name}`});
+  pages.forEach((c,i)=>{if(i)doc.addPage('a4','portrait');doc.addImage(c.toDataURL('image/jpeg',.88),'JPEG',0,0,210,297)});
+  // صور حل الطالب، ثم صور الحلول النموذجية
+  const all=[],ph=a.photos||{};Object.keys(ph).sort(numKey).forEach(k=>(ph[k]||[]).forEach((f,j,l)=>all.push({k,u:null,path:f.path,j,n:l.length,lbl:((P[+k-1]||{}).t||('المسألة '+k))+` — صورة الحل ${j+1} من ${l.length}`})));
+  (R.sols||[]).forEach((s,i)=>((s&&s.imgs)||[]).forEach((u,j,l)=>all.push({u,lbl:`الحل: ${(P[i]||{}).t||('المسألة '+(i+1))}`+(l.length>1?` (${j+1}/${l.length})`:'')})));
+  const urls=await urlsFor(all.filter(z=>z.path).map(z=>z.path));let done=0;
+  for(const it of all){let c=null;try{c=await photoCanvas(it.u||urls[it.path],it.path?((a.rot||{})[it.path]):0)}catch(err){console.error(err)}
+    const land=c&&c.width>c.height*1.08,PW=land?297:210,PH2=land?210:297;doc.addPage('a4',land?'landscape':'portrait');
+    doc.addImage(stripCanvas(PW,`${st.full_name} · ${st.number}`,it.lbl).toDataURL('image/png'),'PNG',0,0,PW,11);
+    if(c){const mx=6,top=14,aw=PW-2*mx,ah=PH2-top-mx,s=Math.min(aw/c.width,ah/c.height),iw=c.width*s,ih=c.height*s;doc.addImage(c.toDataURL('image/jpeg',.85),'JPEG',(PW-iw)/2,top+(ah-ih)/2,iw,ih)}
+    done++;onStep&&onStep(done,all.length)}
+  return doc.output('blob')}
+const reportName=(e,st)=>safeName(`تقرير ${e.title}-${st.number}-${st.full_name}`)+'.pdf';
+async function reportPdf(R,btn){const old=btn&&btn.innerHTML;if(btn){btn.disabled=true;btn.innerHTML='<span class="spin"></span>'}
+  try{download(await buildReportPdf(R,(d,n)=>{if(btn)btn.textContent=`${d}/${n}`}),reportName(R.exam,R.student));toast('نُزّل التقرير ✓')}catch(err){toast(errMsg(err),'err')}finally{if(btn){btn.disabled=false;btn.innerHTML=old}}}
+
+
+/* =====================================================================
+   لوحة النتائج (للمشرف): صورة PNG تُرسل لمجموعات التدريب
+   ===================================================================== */
+const BOARD={basis:'best',top:'20',gov:'',showGov:true,showPct:true,title:'',sub:''};
+const BASIS={best:'العلامة النهائية، وإن لم يُصحَّح فعلامة الأجوبة النهائية',final:'العلامة النهائية فقط (المصحَّحون)',auto:'علامة الأجوبة النهائية (التصحيح الآلي)'};
+function boardList(rows){const B=BOARD;const sc=a=>{if(!a||a.status!=='submitted')return null;
+    if(B.basis!=='auto'&&a.graded_at&&a.score!=null)return{s:+a.score,m:+a.max_score};if(B.basis!=='final'&&a.auto_score!=null)return{s:+a.auto_score,m:+a.auto_max};return null};
+  const L=rows.map(r=>({st:r.student,x:sc(r.attempt)})).filter(r=>r.x&&(!B.gov||r.st.governorate===B.gov)).map(r=>({...r,p:r.x.m?r.x.s/r.x.m:0}));
+  L.sort((a,b)=>b.p-a.p||b.x.s-a.x.s||a.st.full_name.localeCompare(b.st.full_name,'ar'));
+  L.forEach((r,i)=>{r.rank=i&&Math.abs(L[i-1].p-r.p)<1e-9&&L[i-1].x.s===r.x.s?L[i-1].rank:i+1});
+  const n=B.top==='all'?L.length:+B.top;return L.filter(r=>r.rank<=n)}
+function boardCanvas(e,list,page,pages){const W=1080,RH=66,head=e?380:0,rows=list.length,H=head+90+rows*RH+150,c=document.createElement('canvas');c.width=W;c.height=H;const x=c.getContext('2d');
+  const G='#1d4a38',GD='#b9862c',N=PDF_FONT,RQ=`"Aref Ruqaa",${PDF_FONT}`,B=BOARD;
+  const T=(t,X,Y,font,col,al,dir)=>{x.font=font;x.fillStyle=col;x.textAlign=al||'center';x.direction=dir||'rtl';x.fillText(t,X,Y)};
+  x.fillStyle='#f2ead9';x.fillRect(0,0,W,H);x.fillStyle='#fffdf7';x.fillRect(24,24,W-48,H-48);x.strokeStyle=GD;x.lineWidth=4;x.strokeRect(24,24,W-48,H-48);
+  x.fillStyle=G;x.fillRect(24,24,W-48,250);x.fillStyle=GD;x.fillRect(24,270,W-48,7);
+  const lg=logoImg();if(lg&&lg.complete&&lg.naturalWidth){const h=110,w=h*lg.naturalWidth/lg.naturalHeight;x.save();x.beginPath();x.arc(W-110,110,64,0,7);x.fillStyle='#fffdf7';x.fill();x.restore();x.drawImage(lg,W-110-w/2*0.95,110-h/2*0.95,w*0.95,h*0.95)}
+  x.font=`bold 54px ${RQ}`;x.direction='rtl';let tl=wrapLines(x,B.title||('لوحة نتائج '+e.title),760).slice(0,2);let y=tl.length>1?110:140;tl.forEach(l=>{T(l,W/2-30,y,`bold ${tl.length>1?46:54}px ${RQ}`,'#f3e2b8');y+=60});
+  T((SETTINGS.title||'منصة الاختبارات')+' · مكتب الأولمبياد العلمي السوري بدرعا',W/2-30,236,`500 26px ${N}`,'#ffffff');
+  const sub=[B.sub,B.gov?'محافظة '+B.gov:'',pages>1?`صفحة ${page} من ${pages}`:''].filter(Boolean).join('  ·  ');if(sub)T(sub,W/2,330,`500 28px ${N}`,'#5c4718');
+  y=head;const cR=W-60,cols={rank:[cR,90],name:[cR-90,B.showGov?430:610],gov:[cR-520,180],sc:[B.showPct?330:150,130],pct:[150,110]};
+  x.fillStyle=G;x.fillRect(44,y,W-88,62);const hd=(t,k)=>T(t,cols[k][0]-cols[k][1]/2,y+42,`700 27px ${N}`,'#fff');
+  hd('الترتيب','rank');hd('الاسم','name');if(B.showGov)hd('المحافظة','gov');hd('العلامة','sc');if(B.showPct)hd('النسبة','pct');y+=62;
+  const medal=['#d4a72c','#a9b1b8','#c07a3f'];
+  list.forEach((r,i)=>{x.fillStyle=r.rank<=3?['#fbf1d3','#f0f2f4','#f7e7da'][r.rank-1]:(i%2?'#f6efe0':'#fffdf7');x.fillRect(44,y,W-88,RH);
+    const cx=cols.rank[0]-cols.rank[1]/2;if(r.rank<=3){x.beginPath();x.arc(cx,y+RH/2,24,0,7);x.fillStyle=medal[r.rank-1];x.fill();T(String(r.rank),cx,y+RH/2+10,`700 28px ${N}`,'#fff','center','ltr')}
+    else T(String(r.rank),cx,y+RH/2+10,`700 28px ${N}`,GD,'center','ltr');
+    x.font=`${r.rank<=3?700:500} 30px ${N}`;let nm=r.st.full_name||'';while(nm&&x.measureText(nm).width>cols.name[1]-20)nm=nm.slice(0,-1);
+    T(nm,cols.name[0]-10,y+RH/2+11,`${r.rank<=3?700:500} 30px ${N}`,'#222','right');
+    if(B.showGov)T(r.st.governorate||'—',cols.gov[0]-cols.gov[1]/2,y+RH/2+10,`400 26px ${N}`,'#444');
+    T(`${fN(r.x.s)} / ${fN(r.x.m)}`,cols.sc[0]-cols.sc[1]/2,y+RH/2+10,`700 28px ${N}`,G,'center','ltr');
+    if(B.showPct)T(Math.round(100*r.p)+'%',cols.pct[0]-cols.pct[1]/2,y+RH/2+10,`500 27px ${N}`,'#444','center','ltr');y+=RH});
+  x.strokeStyle='#e2d5ba';x.lineWidth=2;x.strokeRect(44,head,W-88,62+rows*RH);
+  const ft=[SETTINGS.season,cardFooter()].filter(Boolean).join('  ·  ');if(ft)T(ft,W/2,H-60,`400 24px ${N}`,'#6b5a3a');
+  return c}
+async function boardView(id){const gen=curGen();adminBar('exams');view('<div class="loading"><span class="spin"></span></div>');await loadResults(id);if(gen!==curGen())return;await pdfFonts();
+  const e=RES.exam,rows=RES.rows,B=BOARD;if(B._for!==id){B._for=id;B.title='لوحة نتائج '+e.title;B.sub=new Date().toLocaleDateString(LOC,{day:'numeric',month:'long',year:'numeric'});B.gov='';
+    B.basis=rows.some(r=>r.attempt&&r.attempt.graded_at)?'best':'auto'}
+  let pg=0,imgs=[];
+  const el=view(`<div class="spread"><h2 class="ttl ruqaa">🏆 لوحة النتائج</h2><div class="row"><a class="btn" href="#/admin/results/${e.id}">رجوع للنتائج</a></div></div>
+   <div class="muted">${esc(e.title)} · تُرتَّب حسب النسبة المئوية، والمتساوون في العلامة يأخذون الترتيب نفسه.</div>
+   <div class="card"><div class="form">
+    <label class="fld full"><span>عنوان الصورة</span><input type="text" id="bT" value="${esc(B.title)}"></label>
+    <label class="fld"><span>سطر تحت العنوان</span><input type="text" id="bS" value="${esc(B.sub)}"></label>
+    <label class="fld"><span>العلامة المعتمدة</span><select id="bB">${Object.entries(BASIS).map(([k,v])=>`<option value="${k}" ${B.basis===k?'selected':''}>${v}</option>`).join('')}</select></label>
+    <label class="fld"><span>عدد الطلاب في اللوحة</span><select id="bN">${[['10','أول 10'],['20','أول 20'],['30','أول 30'],['all','كل الطلاب']].map(([k,v])=>`<option value="${k}" ${B.top===k?'selected':''}>${v}</option>`).join('')}</select></label>
+    <label class="fld"><span>المحافظة</span><select id="bG">${govOpts(B.gov,'كل المحافظات')}</select></label>
+    <div class="fld"><span>الأعمدة</span><label class="chk"><input type="checkbox" id="bCG" ${B.showGov?'checked':''}> المحافظة</label><label class="chk"><input type="checkbox" id="bCP" ${B.showPct?'checked':''}> النسبة المئوية</label></div></div></div>
+   <div class="row" style="margin:10px 0"><button class="btn gold" id="bDl">⬇️ تنزيل الصورة</button><button class="btn" id="bCp">📋 نسخ الصورة</button><span id="bPg" class="row"></span><span class="muted small" id="bInfo"></span></div>
+   <div class="board" id="bImg"></div>`);
+  const draw=()=>{const L=boardList(rows),per=25,n=Math.max(1,Math.ceil(L.length/per));imgs=[];
+    for(let i=0;i<n;i++)imgs.push(boardCanvas(e,L.slice(i*per,(i+1)*per),i+1,n));pg=Math.min(pg,n-1);
+    $('#bInfo').textContent=L.length?`${L.length} طالباً${n>1?` في ${n} صور`:''}`:'';
+    $('#bPg').innerHTML=n>1?imgs.map((c,i)=>`<button class="btn sm ${i===pg?'pri':''}" data-bp="${i}">${i+1}</button>`).join(''):'';
+    $('#bImg').innerHTML=L.length?`<img alt="لوحة النتائج" src="${imgs[pg].toDataURL('image/png')}">`:'<div class="card empty">لا علامات بعد بهذه الإعدادات. جرّب «العلامة المعتمدة» الأخرى.</div>';
+    $('#bDl').textContent=n>1?'⬇️ تنزيل الصور (ZIP)':'⬇️ تنزيل الصورة';$('#bDl').disabled=$('#bCp').disabled=!L.length};
+  const on=(s,ev,f)=>$(s,el).addEventListener(ev,()=>{f();draw()});
+  on('#bT','change',()=>B.title=$('#bT').value.trim());on('#bS','change',()=>B.sub=$('#bS').value.trim());on('#bB','change',()=>B.basis=$('#bB').value);on('#bN','change',()=>B.top=$('#bN').value);
+  on('#bG','change',()=>B.gov=$('#bG').value);on('#bCG','change',()=>B.showGov=$('#bCG').checked);on('#bCP','change',()=>B.showPct=$('#bCP').checked);
+  el.addEventListener('click',ev=>{const b=ev.target.closest('[data-bp]');if(b){pg=+b.dataset.bp;draw()}});
+  const nm=i=>safeName((B.title||'لوحة النتائج')+(B.gov?' - '+B.gov:'')+(imgs.length>1?' - '+(i+1):''))+'.png';
+  $('#bDl').onclick=async ev=>{const b=ev.currentTarget;b.disabled=true;try{if(imgs.length===1)download(await canvasBlob(imgs[0]),nm(0));
+      else{await loadScript(CDN.jszip);const z=new window.JSZip();for(let i=0;i<imgs.length;i++)z.file(nm(i),await canvasBlob(imgs[i]));download(await z.generateAsync({type:'blob'}),safeName(B.title||'لوحة النتائج')+'.zip')}toast('نُزّلت ✓')}
+    catch(err){toast(errMsg(err),'err')}finally{b.disabled=false}};
+  $('#bCp').onclick=async()=>{try{if(!navigator.clipboard||!window.ClipboardItem)throw 0;await navigator.clipboard.write([new ClipboardItem({'image/png':canvasBlob(imgs[pg])})]);toast('نُسخت الصورة ✓ الصقها في المحادثة')}
+    catch(err){toast('متصفحك لا ينسخ الصور. نزّلها ثم أرسلها.','err')}};
+  draw()}
+
+/* =====================================================================
+   تنزيل الاختبارات (للمشرف): الملف كاملاً مع مفتاح الأجوبة وملفات الحلول
+   ===================================================================== */
+function problemsHtml(e){const P=Array.isArray(e.problems)?e.problems:[],key=e.answer_key||{},tot=P.reduce((a,p)=>a+(+p.max||0),0);
+  const body=`<h1>${esc(e.title)}</h1><div class="meta">${esc(e.specialty||'')}${e.timer_mode==='total'?' · '+e.minutes+' دقيقة':''} · ${nProb(P.length)} · ${fN(tot)} درجة</div>
+   ${e.description?`<div class="note">${richText(e.description)}</div>`:''}
+   ${P.map((p,i)=>`<section class="problem"><h3><span class="num">${i+1}</span>${esc(p.t||('المسألة '+(i+1)))} <small>(${fN(p.max)} درجة)</small></h3><div>${richText(p.text||'')}</div>${(p.imgs||[]).map(u=>`<img src="${esc(u)}" alt="">`).join('')}</section>`).join('')}
+   ${P.some((p,i)=>p.sol||(p.sol_imgs||[]).length||key[i+1])?`<h2 class="sh">الحلول وسلّم التصحيح</h2>${P.map((p,i)=>p.sol||(p.sol_imgs||[]).length||key[i+1]?`<section class="problem sol"><h3><span class="num">${i+1}</span>${esc(p.t||('المسألة '+(i+1)))}</h3>${key[i+1]?`<p><b>الجواب النهائي:</b> <span dir="ltr">${esc(key[i+1].a)}</span></p>`:''}<div>${richText(p.sol||'')}</div>${(p.sol_imgs||[]).map(u=>`<img src="${esc(u)}" alt="">`).join('')}</section>`:'').join('')}`:''}`;
+  return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(e.title)}</title>
+<link rel="stylesheet" href="${CDN.katexCss}"><script defer src="${CDN.katex}"><\/script><script defer src="${CDN.katexAuto}" onload="renderMathInElement(document.body,{delimiters:[{left:'$$',right:'$$',display:true},{left:'\\\\[',right:'\\\\]',display:true},{left:'$',right:'$',display:false},{left:'\\\\(',right:'\\\\)',display:false}],throwOnError:false})"><\/script>
+<style>body{font-family:"Noto Naskh Arabic",Tahoma,sans-serif;max-width:860px;margin:20px auto;padding:0 14px;line-height:2;color:#2c2a24;background:#fbf7ee}h1{color:#1d4a38;margin:0}.meta{color:#6d675a}
+.problem{background:#fff;border:1px solid #e2d5ba;border-radius:12px;padding:6px 16px 12px;margin:14px 0}.problem h3{color:#1d4a38;margin:6px 0}.problem h3 small{color:#9a7a30;font-weight:400}
+.num{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:50%;background:#1d4a38;color:#fff;margin-inline-end:8px;font-size:15px}img{max-width:100%;height:auto;display:block;margin:8px auto}
+.note{background:#f3e5c3;border-radius:10px;padding:8px 12px}.sh{color:#176842;border-top:3px solid #b9862c;padding-top:10px;margin-top:30px}.sol{background:#f4f9f5}@media print{.sh{break-before:page}}</style></head>
+<body>${body}${FIT_TAG}</body></html>`}
+function examMainFile(e){return e.kind==='html'?{name:(/\.html?$/i.test(e.html_name||'')?e.html_name:safeName(e.title)+'.html'),text:joinKey(e.html,e.answer_key)}:{name:safeName(e.title)+'.html',text:problemsHtml(e)}}
+async function examFilesFull(id){try{return await API.examFiles(id,true)||[]}catch(err){if(/ex_files|schema cache|does not exist/i.test(err.message||''))return [];throw err}}
+async function downloadExam(id,btn){const old=btn&&btn.innerHTML;if(btn){btn.disabled=true;btn.innerHTML='<span class="spin"></span>'}
+  try{const e=await API.getExam(id),files=await examFilesFull(id),m=examMainFile(e);
+    if(!files.length){download(new Blob([m.text],{type:'text/html;charset=utf-8'}),m.name);toast('نُزّل الاختبار ✓');return}
+    await loadScript(CDN.jszip);const z=new window.JSZip(),dir=safeName(e.title);z.file(dir+'/'+m.name,m.text);
+    const used=new Set();files.forEach(f=>{let n=safeName(f.name||'ملف');while(used.has(n))n='_'+n;used.add(n);z.file(dir+'/الحلول وسلم التصحيح/'+n,dataUrlBlob(f.data))});
+    download(await z.generateAsync({type:'blob'}),dir+'.zip');toast('نُزّل الاختبار مع ملفات الحلول ✓')}
+  catch(err){toast(errMsg(err),'err')}finally{if(btn){btn.disabled=false;btn.innerHTML=old}}}
+// نسخة احتياطية: لكل اختبار مجلد فيه ملفه وملفات حلوله وبياناته كاملة (exam.json)
+async function backupExams(list,btn){const old=btn.innerHTML;btn.disabled=true;
+  try{await loadScript(CDN.jszip);const z=new window.JSZip(),used=new Set();
+    for(let i=0;i<list.length;i++){btn.textContent=`${i+1} / ${list.length}`;const e=await API.getExam(list[i].id),files=await examFilesFull(e.id),m=examMainFile(e);
+      let dir=safeName(e.title);while(used.has(dir))dir+='_';used.add(dir);z.file(dir+'/'+m.name,m.text);z.file(dir+'/exam.json',JSON.stringify({...e,files:files.map(f=>({name:f.name,mime:f.mime,size:f.size}))},null,1));
+      const u2=new Set();files.forEach(f=>{let n=safeName(f.name||'ملف');while(u2.has(n))n='_'+n;u2.add(n);z.file(dir+'/الحلول وسلم التصحيح/'+n,dataUrlBlob(f.data))})}
+    download(await z.generateAsync({type:'blob'}),'نسخة الاختبارات '+new Date().toISOString().slice(0,10)+'.zip');toast(`نُزّلت ${list.length} اختبارات ✓`)}
+  catch(err){toast(errMsg(err),'err')}finally{btn.disabled=false;btn.innerHTML=old}}
+
+/* ---------- تقارير كل الطلاب (ZIP) للمشرف ---------- */
+async function zipReports(){const e=RES.exam,rows=RES.rows.filter(r=>r.attempt&&r.attempt.status==='submitted');if(!rows.length)return;
+  const ov=document.createElement('div');ov.className='modal';ov.innerHTML=`<div class="box"><h3>تجهيز تقارير الطلاب</h3><div class="mb"><div id="zt">جارٍ التحضير…</div><div class="prog"><i id="zb" style="width:0"></i></div></div><div class="acts"><button class="btn" id="zc">إلغاء</button></div></div>`;
+  document.body.appendChild(ov);let stop=false;$('#zc',ov).onclick=()=>{stop=true;ov.remove()};
+  try{await loadScript(CDN.jszip);const z=new window.JSZip(),fails=[];
+    for(let i=0;i<rows.length&&!stop;i++){const r=rows[i];$('#zt',ov).textContent=`${i+1} من ${rows.length}: ${r.student.full_name}`;
+      try{z.file(reportName(e,r.student),await buildReportPdf(repFromAdmin(e,r)))}catch(err){console.error(err);fails.push(r.student.full_name)}$('#zb',ov).style.width=((i+1)/rows.length*100)+'%'}
+    if(stop)return;download(await z.generateAsync({type:'blob',compression:'STORE'}),safeName(e.title)+' - تقارير الطلاب.zip');ov.remove();
+    toast(fails.length?`تمّ، وتعذّر: ${fails.join('، ')}`:`نُزّل ${rows.length} تقريراً ✓`,fails.length?'err':'')}
+  catch(err){ov.remove();toast(errMsg(err),'err')}}
+
+
+/* =====================================================================
+   المحرّر: الحلول وسلّم التصحيح وملفاتها
+   ===================================================================== */
+const MAX_FILE=6*1048576;
+// بطاقة «الحلول وسلّم التصحيح» في محرّر الاختبار. d: بيانات الاختبار، F: {list,adds,dels,off}
+function solCardHtml(d,F){const P=d.problems,html=d.kind==='html',K=d.answer_key||{};
+  const keyRows=Object.entries(K).sort((a,b)=>numKey(a[0],b[0]));
+  const anyKey=html?keyRows.length>0:P.some(p=>String(p._a??'').trim()!=='');
+  return `<h3>✔️ الحلول وسلّم التصحيح</h3>
+   <div class="muted small">يُصحَّح الجواب النهائي لكل مسألة آلياً عند التسليم، ويرى الطالب في «تقريري» علامته وأخطاءه، ثم الأجوبة الصحيحة والحلول في الوقت الذي تختاره هنا.</div>
+   <div class="form" style="margin-top:8px"><label class="fld"><span>يرى الطالب الحلول والأجوبة الصحيحة</span><select data-f="sol_mode">${Object.entries(SOL_OPT).map(([k,v])=>`<option value="${k}" ${d.sol_mode===k?'selected':''}>${v}</option>`).join('')}</select>
+     <small>«بعد انتهاء الموعد» يمنع تسريب الأجوبة لمن لم يقدّم بعد.</small></label>
+    ${anyKey?`<label class="chk fld"><input type="checkbox" data-f="instant_score" ${d.instant_score?'checked':''}> 🎯 يرى الطالب علامة أجوبته النهائية وأخطاءه فور التسليم</label>`:''}</div>
+   ${html?`<h4>مفتاح الأجوبة النهائية</h4><div class="muted small">يُقرأ تلقائياً من ملف الاختبار إن كان فيه، ويمكنك كتابته أو تعديله هنا. الجواب عدد (مثل 12 أو 0.5 أو 3/4). يُحفظ في قاعدة البيانات فقط ولا يصل إلى الطالب.</div>
+     <div class="tw"><table class="tbl keyt"><tr><th>المطلب</th><th>الجواب</th><th>العلامة</th><th></th></tr>
+     ${keyRows.map(([k,v])=>`<tr data-kk="${esc(k)}"><td><input type="text" class="ltr" data-kf="k" value="${esc(k)}"></td><td><input type="text" class="ltr" data-kf="a" value="${esc(v.a)}" inputmode="decimal"></td><td><input type="number" min="0" step="0.5" data-kf="p" value="${esc(v.p??1)}"></td><td><button class="btn sm danger" data-ka="del">حذف</button></td></tr>`).join('')}</table></div>
+     <div class="row" style="margin:6px 0"><button class="btn sm" data-ka="add">＋ سطر</button><button class="btn sm" data-ka="paste">📋 لصق من Excel</button>${keyRows.length?`<span class="badge b-ok">${keyRows.length} أجوبة · ${fN(keyRows.reduce((s,[k,v])=>s+(+v.p||0),0))} درجة</span>`:''}</div>`:''}
+   ${P.map((p,i)=>`<div class="phrow box" data-si="${i}"><div class="phrh"><span class="num">${i+1}</span><b>${esc(p.t||('المسألة '+(i+1)))}</b></div>
+     ${html?'':`<label class="row small" style="gap:6px;margin:4px 0">الجواب النهائي (عدد، اختياري) <input type="text" class="ltr" data-sf="_a" value="${esc(p._a??'')}" inputmode="decimal" style="width:150px"></label>`}
+     <textarea data-sf="sol" placeholder="الحل (اختياري). للمعادلات اكتب بين علامتي $">${esc(p.sol||'')}</textarea>
+     <div class="row" style="margin:6px 0">${(p.sol_imgs||[]).map((u,j)=>`<span class="phimg" style="width:90px;display:inline-block"><img src="${esc(u)}" alt=""><button type="button" class="phdel" data-sa="delimg" data-j="${j}">×</button></span>`).join('')}
+       <label class="btn sm">🖼️ صورة للحل<input type="file" accept="image/*" multiple data-simg hidden></label></div></div>`).join('')}
+   <h4>📎 ملفات الحلول (PDF أو صور)</h4>
+   ${F.off?'<div class="note red">رفع الملفات يحتاج تحديث قاعدة البيانات: شغّل ملف exam_platform.sql الجديد في Supabase.</div>':`
+   <div class="files">${[...F.list.filter(f=>!F.dels.includes(f.id)),...F.adds].map(f=>`<span class="badge">${fileIcon(f.mime)} ${esc(f.name)} · ${fSize(f.size)}${f.data?' (جديد)':''} <button class="btn sm danger" data-fdel="${esc(f.id)}">×</button></span>`).join('')||'<span class="muted small">لا ملفات بعد.</span>'}</div>
+   <label class="btn sm" style="margin-top:6px">＋ إضافة ملف<input type="file" multiple data-fadd hidden accept=".pdf,image/*,.doc,.docx,.html,.htm"></label>
+   <div class="muted small">يراها الطالب في «تقريري» حين تُتاح الحلول. الحد ${fSize(MAX_FILE)} للملف.</div>`}`}
+// يربط أحداث البطاقة (مرة واحدة على عنصر الصفحة)
+function solCardBind(el,d,F,redraw){
+  el.addEventListener('input',e=>{const t=e.target;
+    const sf=t.dataset.sf;if(sf){const i=+t.closest('[data-si]').dataset.si;d.problems[i][sf]=t.value;return}
+    const kf=t.dataset.kf;if(kf){const tr=t.closest('[data-kk]'),old=tr.dataset.kk,K=d.answer_key,v=K[old]||{a:'',p:1};
+      if(kf==='k'){const n=t.value.trim();if(!n||n===old||K[n])return;delete K[old];K[n]=v;tr.dataset.kk=n}else if(kf==='a')v.a=t.value.trim();else v.p=t.value===''?1:+t.value;K[tr.dataset.kk]=v}});
+  el.addEventListener('click',async e=>{const b=e.target.closest('#solCard [data-ka],#solCard [data-sa],#solCard [data-fdel]');if(!b)return;
+    if(b.dataset.fdel){const id=b.dataset.fdel;const ai=F.adds.findIndex(f=>f.id===id);if(ai>=0)F.adds.splice(ai,1);else F.dels.push(id);redraw();return}
+    if(b.dataset.sa==='delimg'){const i=+b.closest('[data-si]').dataset.si;d.problems[i].sol_imgs.splice(+b.dataset.j,1);redraw();return}
+    const a=b.dataset.ka,K=d.answer_key;
+    if(a==='del'){delete K[b.closest('[data-kk]').dataset.kk];redraw()}
+    else if(a==='add'){let n=1;while(K[n])n++;K[n]={a:'',p:1};redraw()}
+    else if(a==='paste')modal({title:'لصق مفتاح الأجوبة',body:'<p class="muted">كل سطر: <b>رقم المطلب · الجواب · العلامة</b> (العلامة اختيارية، 1 إن تُركت).</p><textarea id="kp" style="min-height:180px" class="ltr" placeholder="1	1012	10"></textarea>',
+      buttons:[{label:'إضافة',cls:'pri',onClick:m=>{let n=0;$('#kp',m).value.split(/\r?\n/).forEach(l=>{const c=l.trim().split(/\t|[,،;]\s*|\s+/).map(x=>digits(x.trim()));if(c.length<2||!/^[\w-]{1,20}$/.test(c[0])||parseNum(c[1])==null)return;K[c[0]]={a:c[1],p:c[2]!=null&&c[2]!==''&&!isNaN(+c[2])?+c[2]:1};n++});
+        if(!n){toast('لم أجد أسطراً صالحة','err');return false}toast(`أُضيف ${n} ✓`);redraw()}},{label:'إلغاء'}]})});
+  el.addEventListener('change',async e=>{const t=e.target;
+    if(t.dataset.sf==='_a'||t.dataset.kf){redraw();return}
+    if(t.hasAttribute('data-simg')){const i=+t.closest('[data-si]').dataset.si,files=[...t.files];t.value='';
+      for(const f of files){try{d.problems[i].sol_imgs=[...(d.problems[i].sol_imgs||[]),await imgToDataUrl(f,1600,.85)]}catch(err){toast(errMsg(err),'err')}}redraw();return}
+    if(t.hasAttribute('data-fadd')){const files=[...t.files];t.value='';
+      for(const f of files){try{let data,mime=f.type||'application/octet-stream',name=f.name,size=f.size;
+          if(/^image\//.test(mime)&&!/gif|svg/.test(mime)&&size>700*1024){data=await imgToDataUrl(f,2000,.85);mime='image/jpeg';name=name.replace(/\.\w+$/,'')+'.jpg';size=Math.round(data.length*.75)}
+          else{if(size>MAX_FILE)throw new Error(`«${f.name}» أكبر من ${fSize(MAX_FILE)}`);data=await fileReadUrl(f)}
+          F.adds.push({id:'n'+uuid(),name,mime,size,data})}catch(err){toast(errMsg(err),'err')}}redraw()}})}
+// يحفظ تغييرات الملفات بعد حفظ الاختبار
+async function solFilesSave(examId,F){if(F.off||(!F.adds.length&&!F.dels.length))return 0;let n=0;
+  for(const id of F.dels){await API.deleteFile(id);n++}
+  let s=F.list.length;for(const f of F.adds){await API.addFile({exam_id:examId,name:f.name,mime:f.mime,size:f.size,data:f.data,sort:s++});n++}
+  F.dels=[];F.adds=[];return n}
+// مفتاح الأجوبة للمسائل المكتوبة: الجواب النهائي لكل مسألة وعلامته علامة المسألة
+function problemsKey(P){const k={};P.forEach((p,i)=>{const a=parseNum(p._a);if(a!=null)k[String(i+1)]={a,p:+p.max||0}});return k}
+function cleanKey(K){const o={};Object.entries(K||{}).forEach(([k,v])=>{const a=parseNum(v&&v.a);if(/^[\w-]{1,20}$/.test(k)&&a!=null)o[k]={a,p:isFinite(+v.p)?+v.p:1}});return o}
+
+/* ---------- الطالب: حقل الجواب النهائي في الاختبار المكتوب ---------- */
+function ansBoxHtml(k,sub){const R=RUN,v=(R.ans||{})[k]??'';
+  return sub?(v!==''?`<div class="ansbox"><b>جوابك النهائي:</b> <span class="ltr">${esc(v)}</span></div>`:'')
+    :`<div class="ansbox"><label><b>الجواب النهائي:</b> <input type="text" class="ltr" data-ans="${k}" value="${esc(v)}" inputmode="decimal" autocomplete="off" placeholder="اكتب العدد"></label><small class="muted">يُصحَّح آلياً. يمكنك كتابة كسر مثل 3/4.</small></div>`}
+function collectAns(){const R=RUN;if(!R||R.exam.kind!=='problems')return;const ins=$$('input[data-ans]');if(!ins.length)return;
+  R.ans=R.ans||{};ins.forEach(i=>{R.ans[i.dataset.ans]=digits(i.value).trim()});
+  const det={};Object.entries(R.ans).forEach(([k,v])=>{if(v!=='')det[k]={v}});R.lastProg={score:null,max:null,details:det}}
+document.addEventListener('input',e=>{if(e.target.matches&&e.target.matches('input[data-ans]')&&RUN&&RUN.att.status==='started'){collectAns();saveProg(false)}});
+document.addEventListener('change',e=>{if(e.target.matches&&e.target.matches('input[data-ans]')&&RUN&&RUN.att.status==='started'){collectAns();saveProg(true)}});
+
+/* ---------- الطالب: اختيار المحافظة أول مرة ---------- */
+function govCard(st){return st.governorate?'':`<div class="card" id="govCard"><h3>📍 من أي محافظة أنت؟</h3><div class="muted small">تظهر محافظتك مع اسمك في لوحة النتائج. تختارها مرة واحدة، ويغيّرها المشرف إن لزم.</div>
+  <div class="row" style="margin-top:8px"><select id="govSel" style="max-width:240px">${govOpts('')}</select><button class="btn pri" id="govSave">حفظ</button></div></div>`}
+function govBind(){const b=$('#govSave');if(!b)return;b.onclick=async()=>{const g=$('#govSel').value;if(!g){toast('اختر محافظتك','err');return}b.disabled=true;
+  try{await API.setGov(g);toast('حُفظت المحافظة ✓');route()}catch(err){toast(errMsg(err),'err');b.disabled=false}}}
+
+/* ---------- المشرف والمدرب: ملفات الحلول عند التصحيح ---------- */
+function staffFilesHtml(e){const L=e.files||[];return L.length?`<div class="card"><h3>📎 ملفات الحلول وسلّم التصحيح</h3><div class="files">${L.map(f=>`<button class="btn sm" data-sfile="${f.id}">${fileIcon(f.mime)} ${esc(f.name)} <small class="muted">${fSize(f.size)}</small></button>`).join('')}</div></div>`:''}
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-sfile]');if(!b)return;b.disabled=true;try{openFile(await API.staffFile(b.dataset.sfile))}catch(err){toast(errMsg(err),'err')}finally{b.disabled=false}});
 
 /* =====================================================================
    البدء
