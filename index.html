@@ -208,6 +208,7 @@ img.solimg{max-width:100%;height:auto;display:block;margin:8px auto;border-radiu
   .grid{grid-template-columns:1fr}
 }
 @media print{.bar,footer,#toasts,.noprint{display:none!important}body{background:#fff}}
+.wa{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:50%;background:#25D366;border:0;padding:0;cursor:pointer;vertical-align:middle;flex:none;text-decoration:none}.wa svg{width:21px;height:21px;fill:#fff}.wa.off{background:#c9d3ce}.wa:hover{filter:brightness(.93)}a.wabtn{display:inline-flex;align-items:center;gap:8px;background:#25D366;color:#fff!important;border-radius:10px;padding:8px 16px;font-weight:700;text-decoration:none}a.wabtn svg{width:20px;height:20px;fill:#fff}a.wabtn[aria-disabled=true]{background:#c9d3ce;pointer-events:none}
 </style>
 </head>
 <body>
@@ -274,7 +275,7 @@ function errMsg(e){const m=(e&&(e.message||e.error_description||e.msg))||String(
   if(/duplicate key|23505|ex_students_number_uq/.test(m))return 'رقم الطالب مستخدم لطالب آخر';
   if(/Invalid login credentials/i.test(m))return 'اسم الدخول أو كلمة السر غير صحيحة';
   if(/row-level security|violates/i.test(m))return 'العملية غير مسموحة (ربما انتهت مهلة رفع الصور)';
-  if(/governorate|sol_mode|ex_files|ex_my_report|ex_my_file|ex_set_my_governorate|ex_staff_file/.test(m))return 'قاعدة البيانات تحتاج التحديث: شغّل ملف exam_platform.sql الجديد في Supabase ثم أعد المحاولة. ('+m+')';
+  if(/'phone'|\.phone|column "phone"|governorate|sol_mode|ex_files|ex_my_report|ex_my_file|ex_set_my_governorate|ex_staff_file/.test(m))return 'قاعدة البيانات تحتاج التحديث: شغّل ملف exam_platform.sql الجديد في Supabase ثم أعد المحاولة. ('+m+')';
   return m}
 function toast(msg,type){const t=document.createElement('div');t.className='toast'+(type==='err'?' err':'');t.textContent=msg;$('#toasts').appendChild(t);setTimeout(()=>t.remove(),type==='err'?6500:3500)}
 function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},4000)}
@@ -914,14 +915,14 @@ async function gradeView(examId,aid){const gen=curGen();adminBar('exams');
 const newPin=()=>String(1000+Math.floor(Math.random()*9000));
 let STU_Q='',STU_S='',STU_G='';
 async function studentsView(){const gen=curGen();adminBar('students');view('<div class="loading"><span class="spin"></span></div>');
-  const list=await API.students();if(gen!==curGen())return;
-  const draw=()=>{const q=digits(STU_Q).trim(),vis=list.filter(s=>(!STU_S||s.specialty===STU_S)&&(!STU_G||(STU_G==='-'?!s.governorate:s.governorate===STU_G))&&(!q||s.full_name.includes(q)||String(s.number).includes(q)));
-    $('#stuT').innerHTML=vis.length?`<table class="tbl"><tr><th>#</th><th>الاسم</th><th>الرقم</th><th>الرمز السري</th><th>الاختصاص</th><th>المحافظة</th><th>الصف</th><th></th></tr>${vis.map((s,i)=>`<tr${s.active?'':' style="opacity:.55"'}><td class="n">${i+1}</td><td>${esc(s.full_name)}${s.active?'':' <span class="badge">موقوف</span>'}</td><td class="ltr">${esc(s.number)}</td><td class="ltr"><b>${esc(s.pin)}</b></td><td>${esc(s.specialty)}</td><td>${s.governorate?esc(s.governorate):'<span class="muted">—</span>'}</td><td>${esc(s.grade)}</td>
+  const list=await API.students();if(gen!==curGen())return;HAS_PHONE=!list.length||list.some(s=>'phone' in s);
+  const draw=()=>{const q=digits(STU_Q).trim(),vis=list.filter(s=>(!STU_S||s.specialty===STU_S)&&govMatch(s,STU_G)&&(!q||s.full_name.includes(q)||String(s.number).includes(q)));
+    $('#stuT').innerHTML=vis.length?`<table class="tbl"><tr><th>#</th><th>الاسم</th><th>الرقم</th><th>الرمز السري</th><th>الاختصاص</th><th>المحافظة</th><th>واتساب</th><th>الصف</th><th></th></tr>${vis.map((s,i)=>`<tr${s.active?'':' style="opacity:.55"'}><td class="n">${i+1}</td><td>${esc(s.full_name)}${s.active?'':' <span class="badge">موقوف</span>'}</td><td class="ltr">${esc(s.number)}</td><td class="ltr"><b>${esc(s.pin)}</b></td><td>${esc(s.specialty)}</td><td>${s.governorate?esc(s.governorate):'<span class="muted">—</span>'}</td><td style="white-space:nowrap">${waCell(s)}</td><td>${esc(s.grade)}</td>
       <td><div class="row" style="gap:4px;flex-wrap:nowrap"><button class="btn sm gold" data-card="${s.id}">🪪 بطاقة</button><button class="btn sm" data-ed="${s.id}">تعديل</button><button class="btn sm danger" data-dl="${s.id}">حذف</button></div></td></tr>`).join('')}</table>`:'<div class="empty">لا طلاب</div>';
     $('#stuN').textContent=`${vis.length} من ${list.length}`};
   const el=view(`<div class="spread"><h2 class="ttl ruqaa">الطلاب</h2><div class="row"><button class="btn pri" id="addS">＋ طالب</button><button class="btn gold" id="impS">📋 لصق من Excel</button><button class="btn" id="cards">🖨️ طباعة البطاقات</button><button class="btn" id="cardsZip">🗂️ صور كل البطاقات (ZIP)</button><button class="btn" id="csvS">📊 تصدير</button></div></div>
-   <div class="row" style="margin:8px 0"><input type="search" id="sq" placeholder="بحث بالاسم أو الرقم" value="${esc(STU_Q)}" style="max-width:260px"><select id="ss" style="max-width:200px"><option value="">كل الاختصاصات</option>${specList().map(s=>`<option ${s===STU_S?'selected':''}>${esc(s)}</option>`).join('')}</select><select id="sg" style="max-width:200px">${govOpts(STU_G,'كل المحافظات').replace('</option>','</option><option value="-" '+(STU_G==='-'?'selected':'')+'>بلا محافظة</option>')}</select><span class="muted" id="stuN"></span></div>
-   <div class="note small">يدخل الطالب برقمه ورمزه السري. زرّ «🪪 بطاقة» يجهّز بطاقة دخول الطالب لتنسخ نصها أو تنزّلها صورة وترسلها له.</div><div class="tw" id="stuT"></div>`);
+   <div class="row" style="margin:8px 0"><input type="search" id="sq" placeholder="بحث بالاسم أو الرقم" value="${esc(STU_Q)}" style="max-width:260px"><select id="ss" style="max-width:200px"><option value="">كل الاختصاصات</option>${specList().map(s=>`<option ${s===STU_S?'selected':''}>${esc(s)}</option>`).join('')}</select><select id="sg" style="max-width:200px">${govOpts(STU_G,'كل المحافظات').replace('</option>','</option><option value="دمشق+" '+(STU_G==='دمشق+'?'selected':'')+'>دمشق وريفها</option><option value="-" '+(STU_G==='-'?'selected':'')+'>بلا محافظة</option>')}</select><span class="muted" id="stuN"></span></div>
+   <div class="note small">يدخل الطالب برقمه ورمزه السري. زرّ «🪪 بطاقة» يجهّز بطاقة دخول الطالب لتنسخ نصها أو تنزّلها صورة وترسلها له. أيقونة واتساب تفتح محادثة الطالب ورسالة بطاقته جاهزة، فتضغط «إرسال» في واتساب.</div><div class="tw" id="stuT"></div>`);
   $('#sq').oninput=e=>{STU_Q=e.target.value;draw()};$('#ss').onchange=e=>{STU_S=e.target.value;draw()};$('#sg').onchange=e=>{STU_G=e.target.value;draw()};draw();
   const nextNum=()=>String(Math.max(1000,...list.map(s=>+s.number||0))+1);
   const form=s=>modal({title:s?'تعديل طالب':'طالب جديد',body:`<form class="form"><label class="fld full"><span>الاسم الكامل</span><input type="text" name="full_name" value="${esc(s?s.full_name:'')}" required></label>
@@ -929,30 +930,32 @@ async function studentsView(){const gen=curGen();adminBar('students');view('<div
      <label class="fld"><span>الرمز السري</span><input type="text" name="pin" class="ltr" value="${esc(s?s.pin:newPin())}" required></label>
      <label class="fld"><span>الاختصاص</span><select name="specialty">${[...new Set([...specList(),...(s&&s.specialty?[s.specialty]:[])])].map(x=>`<option ${s&&s.specialty===x||!s&&STU_S===x?'selected':''}>${esc(x)}</option>`).join('')}</select></label>
      <label class="fld"><span>المحافظة</span><select name="governorate">${govOpts(s?normGov(s.governorate):'')}</select></label>
+     <label class="fld"><span>رقم واتساب</span><input type="tel" name="phone" class="ltr" placeholder="09xxxxxxxx" value="${esc(s?s.phone||'':'')}"></label>
      <label class="fld"><span>الصف (اختياري)</span><input type="text" name="grade" value="${esc(s?s.grade:'')}"></label>
      <label class="fld full"><span>ملاحظات</span><input type="text" name="notes" value="${esc(s?s.notes:'')}"></label>
      <label class="chk fld"><input type="checkbox" name="active" ${!s||s.active?'checked':''}> الحساب فعّال</label></form>`,
-    buttons:[{label:'حفظ',cls:'pri',onClick:async m=>{const f=$('form',m),v={id:s?s.id:uuid(),full_name:f.elements.full_name.value.trim(),number:digits(f.elements.number.value).trim(),pin:digits(f.elements.pin.value).trim(),specialty:f.elements.specialty.value,governorate:f.elements.governorate.value,grade:f.elements.grade.value.trim(),notes:f.elements.notes.value.trim(),active:f.elements.active.checked};
-      if(!v.full_name||!v.number||!v.pin){toast('الاسم والرقم والرمز مطلوبة','err');return false}await API.saveStudent(v);toast('حُفظ ✓');studentsView()}},{label:'إلغاء'}]});
+    buttons:[{label:'حفظ',cls:'pri',onClick:async m=>{const f=$('form',m),v={id:s?s.id:uuid(),full_name:f.elements.full_name.value.trim(),number:digits(f.elements.number.value).trim(),pin:digits(f.elements.pin.value).trim(),specialty:f.elements.specialty.value,governorate:f.elements.governorate.value,phone:cleanPhone(f.elements.phone.value),grade:f.elements.grade.value.trim(),notes:f.elements.notes.value.trim(),active:f.elements.active.checked};
+      if(!v.full_name||!v.number||!v.pin){toast('الاسم والرقم والرمز مطلوبة','err');return false}if(v.phone&&!waNum(v.phone)){toast('رقم واتساب غير صالح، اكتبه مثل 0944123456','err');return false}await API.saveStudent(withPhone(v));toast('حُفظ ✓');studentsView()}},{label:'إلغاء'}]});
   $('#addS').onclick=()=>form(null);
   el.addEventListener('click',async e=>{const cd=e.target.closest('[data-card]');if(cd){cardModal(list.find(s=>s.id===cd.dataset.card),()=>draw());return}
+    const wa=e.target.closest('[data-wa]');if(wa){cardModal(list.find(s=>s.id===wa.dataset.wa),()=>draw(),true);return}
     const ed=e.target.closest('[data-ed]');if(ed){form(list.find(s=>s.id===ed.dataset.ed));return}
     const dl=e.target.closest('[data-dl]');if(dl){const s=list.find(x=>x.id===dl.dataset.dl);if(!await confirmBox(`حذف الطالب <b>${esc(s.full_name)}</b> مع كل محاولاته وصوره؟ لا يمكن التراجع.`,'حذف','danger solid'))return;
       try{await cleanupFolders(await API.folders(null,s.id,null));await API.deleteStudent(s.id);toast('حُذف الطالب');studentsView()}catch(err){toast(errMsg(err),'err')}}});
-  $('#impS').onclick=()=>modal({title:'إضافة طلاب من Excel',wide:true,body:`<p class="muted">انسخ الصفوف من Excel والصقها هنا، بهذا الترتيب للأعمدة:<br><b>الاسم · الرقم · الاختصاص · الصف · الرمز السري · المحافظة</b><br>الرقم والصف والرمز اختيارية: يُعطى الطالب بلا رقم رقماً جديداً، وبلا رمز رمزاً عشوائياً. الطالب الموجود برقمه نفسه تُحدَّث بياناته.</p><textarea id="pst" style="min-height:220px" placeholder="أحمد الخطيب	1001	الفيزياء	العاشر"></textarea><div id="pvw" class="muted small"></div>`,
+  $('#impS').onclick=()=>modal({title:'إضافة طلاب من Excel',wide:true,body:`<p class="muted">انسخ الصفوف من Excel والصقها هنا، بهذا الترتيب للأعمدة:<br><b>الاسم · الرقم · الاختصاص · الصف · الرمز السري · المحافظة · رقم واتساب</b><br>الرقم والصف والرمز اختيارية: يُعطى الطالب بلا رقم رقماً جديداً، وبلا رمز رمزاً عشوائياً. الطالب الموجود برقمه نفسه تُحدَّث بياناته.</p><textarea id="pst" style="min-height:220px" placeholder="أحمد الخطيب	1001	الفيزياء	العاشر"></textarea><div id="pvw" class="muted small"></div>`,
     onOpen:m=>{$('#pst',m).oninput=()=>{const r=parseRows($('#pst',m).value);$('#pvw',m).textContent=r.length?`جاهز للإضافة: ${r.length}`:''}},
     buttons:[{label:'إضافة',cls:'pri',onClick:async m=>{const rows=[...new Map(parseRows($('#pst',m).value).map((r,i)=>[r.number||'#'+i,r])).values()];if(!rows.length){toast('لم أجد صفوفاً','err');return false}
       let n=Math.max(1000,...list.map(s=>+s.number||0));const known=new Map(list.map(s=>[String(s.number),s]));
-      const out=rows.map(r=>{const num=r.number||String(++n),old=known.get(num);return{id:old?old.id:uuid(),full_name:r.name,number:num,specialty:r.spec||(old&&old.specialty)||STU_S||'',grade:r.grade||(old&&old.grade)||'',pin:r.pin||(old&&old.pin)||newPin(),governorate:r.gov||(old&&old.governorate)||'',notes:old?old.notes:'',active:true}});
-      await API.saveStudents(out);toast(`تمت إضافة الطلاب أو تحديثهم: ${out.length} ✓`);studentsView()}},{label:'إلغاء'}]});
+      const out=rows.map(r=>{const num=r.number||String(++n),old=known.get(num);return{id:old?old.id:uuid(),full_name:r.name,number:num,specialty:r.spec||(old&&old.specialty)||STU_S||'',grade:r.grade||(old&&old.grade)||'',pin:r.pin||(old&&old.pin)||newPin(),governorate:r.gov||(old&&old.governorate)||'',phone:r.phone||(old&&old.phone)||'',notes:old?old.notes:'',active:true}});
+      await API.saveStudents(out.map(withPhone));toast(`تمت إضافة الطلاب أو تحديثهم: ${out.length} ✓`);studentsView()}},{label:'إلغاء'}]});
   $('#csvS').onclick=()=>{const q=v=>{v=v==null?'':String(v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
-    download(new Blob(['﻿'+[['الاسم','الرقم','الرمز السري','الاختصاص','المحافظة','الصف'].join(','),...list.map(s=>[s.full_name,s.number,s.pin,s.specialty,s.governorate||'',s.grade].map(q).join(','))].join('\r\n')],{type:'text/csv;charset=utf-8'}),'الطلاب.csv')};
+    download(new Blob(['﻿'+[['الاسم','الرقم','الرمز السري','الاختصاص','المحافظة','رقم واتساب','الصف'].join(','),...list.map(s=>[s.full_name,s.number,s.pin,s.specialty,s.governorate||'',s.phone||'',s.grade].map(q).join(','))].join('\r\n')],{type:'text/csv;charset=utf-8'}),'الطلاب.csv')};
   $('#cardsZip').onclick=ev=>{const q=digits(STU_Q).trim();cardsZip(list.filter(s=>s.active&&(!STU_S||s.specialty===STU_S)&&(!q||s.full_name.includes(q)||String(s.number).includes(q))),ev.currentTarget)};
   $('#cards').onclick=()=>{const q=digits(STU_Q).trim(),vis=list.filter(s=>s.active&&(!STU_S||s.specialty===STU_S)&&(!q||s.full_name.includes(q)||String(s.number).includes(q)));
     const url=location.href.split('#')[0],w=window.open('','_blank');if(!w){toast('اسمح بالنوافذ المنبثقة لطباعة البطاقات','err');return}
     w.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>بطاقات الدخول</title><style>body{font-family:"Noto Naskh Arabic",Tahoma,sans-serif;margin:10mm}.g{display:grid;grid-template-columns:1fr 1fr;gap:6mm}.c{border:1.5px dashed #b9862c;border-radius:10px;padding:5mm 6mm;break-inside:avoid}.c h4{margin:0 0 2mm;color:#1d4a38;font-size:15pt}.c p{margin:1mm 0;font-size:12pt}.c b{font-family:monospace;font-size:15pt;direction:ltr;display:inline-block}.u{font-size:9.5pt;color:#555;direction:ltr;text-align:left;word-break:break-all}</style></head><body><div class="g">${vis.map(s=>`<div class="c"><h4>${esc(s.full_name)}</h4><p>${esc(s.specialty)}</p><p>رقم الطالب: <b>${esc(s.number)}</b></p><p>الرمز السري: <b>${esc(s.pin)}</b></p><p class="u">${esc(url)}</p></div>`).join('')}</div><script>setTimeout(()=>print(),400)<\/script></body></html>`);w.document.close()}}
 function parseRows(txt){return String(txt||'').split(/\r?\n/).map(l=>l.trim()).filter(Boolean).map(l=>{const c=(l.includes('\t')?l.split('\t'):l.split(/[,،;]/)).map(x=>x.trim());
-  const name=c[0]||'';if(!name||/^(الاسم|الإسم|name)$/i.test(name))return null;return{name,number:digits(c[1]||'').replace(/\s/g,''),spec:c[2]||'',grade:c[3]||'',pin:digits(c[4]||'').replace(/\s/g,''),gov:normGov(c[5]||'')}}).filter(Boolean)}
+  const name=c[0]||'';if(!name||/^(الاسم|الإسم|name)$/i.test(name))return null;return{name,number:digits(c[1]||'').replace(/\s/g,''),spec:c[2]||'',grade:c[3]||'',pin:digits(c[4]||'').replace(/\s/g,''),gov:normGov(c[5]||''),phone:waNum(c[6]||'')?cleanPhone(c[6]):''}}).filter(Boolean)}
 
 /* ---------- الإعدادات ---------- */
 async function settingsView(){const gen=curGen();adminBar('settings');const s=await API.settings();if(gen!==curGen())return;const url=location.href.split('#')[0];
@@ -962,7 +965,9 @@ async function settingsView(){const gen=curGen();adminBar('settings');const s=aw
     <label class="fld"><span>اسم المنصة</span><input type="text" id="sT" value="${esc(s.title||'منصة الاختبارات')}"></label>
     <label class="fld"><span>العام الدراسي (يظهر في الترويسة)</span><input type="text" id="sS" value="${esc(s.season||'')}"></label>
     <label class="fld full"><span>الاختصاصات (واحد في كل سطر)</span><textarea id="sP" style="min-height:160px">${esc((s.specialties||specList()).join('\n'))}</textarea></label>
-    <label class="fld full"><span>السطر الأخير في بطاقة دخول الطالب</span><input type="text" id="sF" value="${esc(s.card_footer??CARD_FOOTER)}"></label></div>
+    <label class="fld full"><span>السطر الأخير في بطاقة دخول الطالب</span><input type="text" id="sF" value="${esc(s.card_footer??CARD_FOOTER)}"></label>
+    <label class="fld full"><span>رابط المنصة في البطاقة ورسالة واتساب (اتركه فارغاً لاستعمال رابط هذه الصفحة)</span><input type="url" id="sU" class="ltr" placeholder="${esc(location.href.split('#')[0])}" value="${esc(s.card_url||'')}"></label>
+    <label class="fld full"><span>رسالة توضيحية في أول رسالة واتساب (اتركها فارغة إن لم تردها)</span><textarea id="sW" style="min-height:80px">${esc(s.wa_intro??WA_INTRO)}</textarea></label></div>
     <button class="btn pri" id="sv" style="margin-top:10px">حفظ</button></div>
    <div class="card"><h3>كلمة سر المشرف</h3><div class="form"><label class="fld"><span>كلمة السر الجديدة</span><input type="password" id="np" class="ltr" autocomplete="new-password"></label></div><button class="btn" id="cp" style="margin-top:10px">تغيير كلمة السر</button><div class="muted small">الحساب: ${esc(ADM.email||'')}</div></div>
    <div class="card" id="trBox"><div class="spread"><h3>حسابات المدربين</h3><button class="btn pri sm" id="addT">＋ مدرب</button></div>
@@ -971,12 +976,31 @@ async function settingsView(){const gen=curGen();adminBar('settings');const s=aw
   trainersBox(el);
   $('#cpy').onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText(url).then(()=>toast('نُسخ الرابط ✓'))};
   $('#sv').onclick=async()=>{const sp=$('#sP').value.split(/\n/).map(x=>x.trim()).filter(Boolean);if(!sp.length){toast('أضف اختصاصاً واحداً على الأقل','err');return}
-    const data={...s,title:$('#sT').value.trim()||'منصة الاختبارات',season:$('#sS').value.trim(),specialties:sp,card_footer:$('#sF').value.trim()};try{await API.saveSettings(data);SPECS=sp;applySettings(data);toast('حُفظت الإعدادات ✓')}catch(err){toast(errMsg(err),'err')}};
+    const data={...s,title:$('#sT').value.trim()||'منصة الاختبارات',season:$('#sS').value.trim(),specialties:sp,card_footer:$('#sF').value.trim(),card_url:$('#sU').value.trim(),wa_intro:$('#sW').value.trim()};if(data.card_url&&!/^https?:\/\/\S+$/i.test(data.card_url)){toast('رابط المنصة يجب أن يبدأ بـ https://','err');return}try{await API.saveSettings(data);SPECS=sp;applySettings(data);toast('حُفظت الإعدادات ✓')}catch(err){toast(errMsg(err),'err')}};
   $('#cp').onclick=async()=>{const p=$('#np').value;if(p.length<8){toast('كلمة السر 8 أحرف على الأقل','err');return}try{await API.changePassword(p);$('#np').value='';toast('تغيّرت كلمة السر ✓')}catch(err){toast(errMsg(err),'err')}}}
+
+/* ---------- واتساب: إرسال بطاقة الدخول إلى الطالب ---------- */
+const WA_INTRO='مرحباً، هذه بطاقة دخولك إلى منصة الاختبارات. الرابط أدناه هو رابط المنصة التي ستقدّم عليها اختبارات التدريب، فاحتفظ بالبطاقة ولا تشارك رمزك السري مع أحد.';
+const WA_SVG='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.2a9.8 9.8 0 0 0-8.4 14.8L2.2 21.8l4.9-1.3A9.8 9.8 0 1 0 12 2.2zm0 1.7a8.1 8.1 0 1 1-4.3 15l-.3-.2-2.9.8.8-2.8-.2-.3A8.1 8.1 0 0 1 12 3.9z"/><path d="M8.6 7.2c.2-.4.4-.4.7-.4h.5c.2 0 .4 0 .6.5l.8 1.9c.1.2.1.4 0 .6l-.4.6c-.1.2-.2.3 0 .6.4.7 1 1.4 1.7 1.9.6.5 1.3.8 1.6.9.3.1.4.1.6-.1l.7-.8c.2-.2.3-.2.6-.1l1.8.9c.3.1.4.2.5.4.1.3 0 1-.3 1.4-.4.5-1.2.9-1.8.9-.6.1-1.3.1-3.3-.8-2.4-1.1-3.9-3.5-4-3.7-.1-.2-1-1.3-1-2.5s.6-1.8.9-2.1z"/></svg>';
+// رقم الهاتف كما يُكتب (أرقام عربية، مسافات، شرطات) → صيغة دولية بلا +، مع افتراض سوريا للأرقام المحلية
+function waNum(p){let d=digits(String(p||'')).replace(/[^\d+]/g,'');if(!d)return'';
+  if(d[0]==='+')d=d.slice(1);else if(d.startsWith('00'))d=d.slice(2);
+  else if(/^09\d{8}$/.test(d))d='963'+d.slice(1);else if(/^9\d{8}$/.test(d))d='963'+d;
+  d=d.replace(/\D/g,'');if(d.startsWith('9630'))d='963'+d.slice(4);return d.length>=8&&d.length<=15?d:''}
+const cleanPhone=p=>digits(String(p||'')).replace(/[^\d+]/g,'');
+const waIntro=()=>SETTINGS.wa_intro??WA_INTRO;
+const waText=s=>(waIntro()?waIntro()+'\n\n':'')+cardText(s);
+const waLink=s=>{const n=waNum(s.phone);return n?`https://wa.me/${n}?text=${encodeURIComponent(waText(s))}`:''};
+function waCell(s){const l=waLink(s);return l?`<a class="wa" href="${esc(l)}" target="_blank" rel="noopener" title="إرسال بطاقة الدخول عبر واتساب" aria-label="واتساب ${esc(s.full_name)}">${WA_SVG}</a> <span class="ltr small">${esc(s.phone)}</span>`
+  :`<button type="button" class="wa off" data-wa="${s.id}" title="${s.phone?'الرقم غير صالح، صحّحه':'أضف رقم واتساب الطالب'}" aria-label="أضف رقم واتساب">${WA_SVG}</button>${s.phone?` <span class="ltr small" style="color:var(--red,#b3261e)">${esc(s.phone)}</span>`:''}`}
+// لا يُرسل حقل الهاتف إن لم يُشغَّل ملف SQL بعد (حتى لا يتعطّل حفظ الطلاب)
+let HAS_PHONE=true;
+const withPhone=r=>{if(!HAS_PHONE&&!r.phone){r={...r};delete r.phone}return r};
+const govMatch=(s,g)=>!g||(g==='-'?!s.governorate:g==='دمشق+'?(s.governorate==='دمشق'||s.governorate==='ريف دمشق'):s.governorate===g);
 
 /* ---------- بطاقة دخول الطالب ---------- */
 const CARD_FOOTER='تطوير وإشراف: المهندس أسامة ياسر الصلخدي';
-const siteUrl=()=>location.href.split('#')[0];
+const siteUrl=()=>{const u=String(SETTINGS.card_url||'').trim();return /^https?:\/\/\S+$/i.test(u)?u:location.href.split('#')[0]};
 const cardTitle=s=>(SETTINGS.title||'منصة الاختبارات')+(s.specialty?` (اختصاص ${s.specialty})`:'');
 const cardFooter=()=>SETTINGS.card_footer??CARD_FOOTER;
 function cardText(s){const L=[cardTitle(s),'بطاقة دخول الطالب','',`الاسم: ${s.full_name}`];if(s.specialty)L.push(`الاختصاص: ${s.specialty}`);if(s.grade)L.push(`الصف: ${s.grade}`);
@@ -1008,13 +1032,19 @@ const canvasBlob=c=>new Promise((res,rej)=>{try{c.toBlob(b=>b?res(b):rej(new Err
 async function copyText(t){try{if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(t);return true}}catch(e){}
   const a=document.createElement('textarea');a.value=t;a.setAttribute('readonly','');a.style.cssText='position:fixed;top:0;left:0;opacity:0';document.body.appendChild(a);a.select();let ok=false;try{ok=document.execCommand('copy')}catch(e){}a.remove();return ok}
 const newPinLike=old=>{const n=Math.max(4,Math.min(8,String(old||'').length||4));let p=String(1+Math.floor(Math.random()*9));while(p.length<n)p+=Math.floor(Math.random()*10);return p};
-async function cardModal(s,onChange){if(!s)return;await cardFonts();
+async function cardModal(s,onChange,waFocus){if(!s)return;await cardFonts();
   const paint=m=>{const c=drawCard(s),im=$('#cImg',m),tx=$('#cTxt',m);tx.value=cardText(s);
     if(c){try{im.src=c.toDataURL('image/png');im.hidden=false}catch(e){im.hidden=true}}else{im.hidden=true;$('#cNo',m).hidden=false}};
   modal({title:'بطاقة دخول: '+esc(s.full_name),wide:true,noFocus:true,
     body:`<div style="text-align:center"><img id="cImg" alt="بطاقة الدخول" style="max-width:min(100%,420px);border-radius:12px;box-shadow:0 4px 18px rgba(0,0,0,.15)"><div id="cNo" class="note" hidden>متصفحك لا يرسم الصورة، لكن يمكنك نسخ النص.</div></div>
+      <div class="row" style="margin-top:12px;align-items:flex-end;gap:8px"><label class="fld" style="flex:1;min-width:170px;margin:0"><span>رقم واتساب الطالب</span><input type="tel" id="cPh" class="ltr" placeholder="09xxxxxxxx" value="${esc(s.phone||'')}"></label><a id="cWa" class="wabtn" target="_blank" rel="noopener">${WA_SVG} إرسال البطاقة عبر واتساب</a></div>
+      <div class="muted small" id="cWaN"></div>
       <label class="fld" style="margin-top:10px"><span>نص البطاقة</span><textarea id="cTxt" readonly style="min-height:190px"></textarea></label>`,
-    onOpen:paint,
+    onOpen:m=>{paint(m);const ph=$('#cPh',m),a=$('#cWa',m),nt=$('#cWaN',m);
+      const upd=()=>{const t={...s,phone:cleanPhone(ph.value)},l=waLink(t);if(l){a.href=l;a.removeAttribute('aria-disabled')}else{a.removeAttribute('href');a.setAttribute('aria-disabled','true')}
+        nt.textContent=!ph.value.trim()?'اكتب رقم واتساب الطالب، فتُفتح محادثته ورسالة البطاقة جاهزة، ثم اضغط «إرسال» في واتساب.':l?'يُفتح واتساب على الرقم ⁦+'+waNum(t.phone)+'⁩ ورسالة البطاقة جاهزة، ثم تضغط «إرسال» هناك.':'الرقم غير صالح. اكتبه مثل 0944123456 أو بصيغة دولية مثل +963944123456.'};
+      const save=async()=>{const v=cleanPhone(ph.value);if(v===(s.phone||'')||(v&&!waNum(v)))return;try{await API.saveStudent(withPhone({...s,phone:v}));s.phone=v;onChange&&onChange();toast('حُفظ رقم واتساب ✓')}catch(err){toast(errMsg(err),'err')}};
+      ph.oninput=upd;ph.onchange=save;a.addEventListener('click',()=>{save()});upd();if(waFocus)setTimeout(()=>ph.focus(),30)},
     buttons:[{label:'⬇️ تنزيل صورة',cls:'pri',onClick:async()=>{const c=drawCard(s);if(!c){toast('متصفحك لا يرسم الصورة','err');return false}download(await canvasBlob(c),`بطاقة ${safeName(s.full_name)}.png`);toast('نُزّلت الصورة ✓');return false}},
       {label:'📋 نسخ النص',onClick:async()=>{toast(await copyText(cardText(s))?'نُسخ النص ✓':'لم أستطع النسخ، حدّد النص وانسخه يدوياً',undefined);return false}},
       {label:'🔄 رمز سري جديد',onClick:async m=>{if(!await confirmBox(`توليد رمز سري جديد لـ <b>${esc(s.full_name)}</b>؟ يبطل رمزه الحالي (${esc(s.pin)}) في الدخول القادم.`,'توليد','pri'))return false;
