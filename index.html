@@ -360,6 +360,7 @@ function realApi(){
     saveStudent:s=>{const r={...s,updated_at:new Date().toISOString()};delete r.created_at;return q(sb.from('ex_students').upsert(r).select('id').single())},
     saveStudents:arr=>q(sb.from('ex_students').upsert(arr.map(s=>({...s,updated_at:new Date().toISOString()})),{onConflict:'number'})),
     deleteStudent:id=>q(sb.from('ex_students').delete().eq('id',id)),
+    attemptCounts:async()=>{let all=[],f=0;for(;;){const r=await q(sb.from('ex_attempts').select('student_id').range(f,f+999));all=all.concat(r||[]);if(!r||r.length<1000)break;f+=1000}return all},
     settings:async()=>{const r=await q(sb.from('ex_settings').select('data').eq('id',1).single());return r.data||{}},
     saveSettings:data=>q(sb.from('ex_settings').update({data,updated_at:new Date().toISOString()}).eq('id',1))
   };
@@ -921,7 +922,7 @@ async function studentsView(){const gen=curGen();adminBar('students');view('<div
     $('#stuT').innerHTML=vis.length?`<table class="tbl"><tr><th>#</th><th>الاسم</th><th>الرقم</th><th>الرمز السري</th><th>الاختصاص</th><th>المحافظة</th><th>واتساب</th><th>الصف</th><th></th></tr>${vis.map((s,i)=>`<tr${s.active?'':' style="opacity:.55"'}><td class="n">${i+1}</td><td>${esc(s.full_name)}${s.active?'':' <span class="badge">موقوف</span>'}</td><td class="ltr">${esc(s.number)}</td><td class="ltr"><b>${esc(s.pin)}</b></td><td>${esc(s.specialty)}</td><td>${s.governorate?esc(s.governorate):'<span class="muted">—</span>'}</td><td style="white-space:nowrap">${waCell(s)}${waCellP(s)}</td><td>${esc(s.grade)}</td>
       <td><div class="row" style="gap:4px;flex-wrap:nowrap"><button class="btn sm gold" data-card="${s.id}">🪪 بطاقة</button><button class="btn sm" data-ed="${s.id}">تعديل</button><button class="btn sm danger" data-dl="${s.id}">حذف</button></div></td></tr>`).join('')}</table>`:'<div class="empty">لا طلاب</div>';
     $('#stuN').textContent=`${vis.length} من ${list.length}`};
-  const el=view(`<div class="spread"><h2 class="ttl ruqaa">الطلاب</h2><div class="row"><button class="btn pri" id="addS">＋ طالب</button><button class="btn gold" id="xlS">📥 استيراد ملف Excel</button><button class="btn" id="impS">📋 لصق من Excel</button><button class="btn" id="cards">🖨️ طباعة البطاقات</button><button class="btn" id="cardsZip">🗂️ صور كل البطاقات (ZIP)</button><button class="btn" id="csvS">📊 تصدير</button></div></div>
+  const el=view(`<div class="spread"><h2 class="ttl ruqaa">الطلاب</h2><div class="row"><button class="btn pri" id="addS">＋ طالب</button><button class="btn gold" id="xlS">📥 استيراد ملف Excel</button>${dupGroups(list).length?`<button class="btn" id="dupS">🧹 الطلاب المكررون (${dupGroups(list).length})</button>`:''}<button class="btn" id="impS">📋 لصق من Excel</button><button class="btn" id="cards">🖨️ طباعة البطاقات</button><button class="btn" id="cardsZip">🗂️ صور كل البطاقات (ZIP)</button><button class="btn" id="csvS">📊 تصدير</button></div></div>
    <div class="row" style="margin:8px 0"><input type="search" id="sq" placeholder="بحث بالاسم أو الرقم" value="${esc(STU_Q)}" style="max-width:260px"><select id="ss" style="max-width:200px"><option value="">كل الاختصاصات</option>${specList().map(s=>`<option ${s===STU_S?'selected':''}>${esc(s)}</option>`).join('')}</select><select id="sg" style="max-width:200px">${govOpts(STU_G,'كل المحافظات').replace('</option>','</option><option value="دمشق+" '+(STU_G==='دمشق+'?'selected':'')+'>دمشق وريفها</option><option value="-" '+(STU_G==='-'?'selected':'')+'>بلا محافظة</option>')}</select><span class="muted" id="stuN"></span></div>
    <div class="note small">يدخل الطالب برقمه ورمزه السري. زرّ «🪪 بطاقة» يجهّز بطاقة دخول الطالب لتنسخ نصها أو تنزّلها صورة وترسلها له. أيقونة واتساب تفتح محادثة الطالب (والأيقونة الصغيرة محادثة ولي أمره) ورسالة بطاقته جاهزة، فتضغط «إرسال» في واتساب.</div><div class="tw" id="stuT"></div>`);
   $('#sq').oninput=e=>{STU_Q=e.target.value;draw()};$('#ss').onchange=e=>{STU_S=e.target.value;draw()};$('#sg').onchange=e=>{STU_G=e.target.value;draw()};draw();
@@ -938,7 +939,7 @@ async function studentsView(){const gen=curGen();adminBar('students');view('<div
      <label class="chk fld"><input type="checkbox" name="active" ${!s||s.active?'checked':''}> الحساب فعّال</label></form>`,
     buttons:[{label:'حفظ',cls:'pri',onClick:async m=>{const f=$('form',m),v={id:s?s.id:uuid(),full_name:f.elements.full_name.value.trim(),number:digits(f.elements.number.value).trim(),pin:digits(f.elements.pin.value).trim(),specialty:f.elements.specialty.value,governorate:f.elements.governorate.value,phone:cleanPhone(f.elements.phone.value),parent_phone:cleanPhone(f.elements.parent_phone.value),grade:f.elements.grade.value.trim(),notes:f.elements.notes.value.trim(),active:f.elements.active.checked};
       if(!v.full_name||!v.number||!v.pin){toast('الاسم والرقم والرمز مطلوبة','err');return false}if(v.phone&&!waNum(v.phone)||v.parent_phone&&!waNum(v.parent_phone)){toast('رقم واتساب غير صالح، اكتبه مثل 0944123456','err');return false}await API.saveStudent(withPhone(v));toast('حُفظ ✓');studentsView()}},{label:'إلغاء'}]});
-  $('#addS').onclick=()=>form(null);$('#xlS').onclick=()=>importExcel(list,STU_S||specList()[0]);
+  $('#addS').onclick=()=>form(null);$('#xlS').onclick=()=>importExcel(list,STU_S||specList()[0]);if($('#dupS'))$('#dupS').onclick=()=>dupTool(list);
   el.addEventListener('click',async e=>{const cd=e.target.closest('[data-card]');if(cd){cardModal(list.find(s=>s.id===cd.dataset.card),()=>draw());return}
     const wa=e.target.closest('[data-wa]');if(wa){cardModal(list.find(s=>s.id===wa.dataset.wa),()=>draw(),true);return}
     const ed=e.target.closest('[data-ed]');if(ed){form(list.find(s=>s.id===ed.dataset.ed));return}
@@ -1048,17 +1049,27 @@ function sheetRows(rows){rows=rows.filter(r=>r.some(x=>String(x).trim()));let hi
   const out=rows.slice(hi+1).map(r=>({name:g(r,'name').replace(/\s+/g,' '),number:digits(g(r,'number')).replace(/\D/g,''),pin:digits(g(r,'pin')).replace(/\D/g,''),
     phone:g(r,'phone'),parent:g(r,'parent'),gov:normGov(g(r,'gov')),govRaw:g(r,'gov'),grade:g(r,'grade'),spec:g(r,'spec')})).filter(r=>r.name);
   return{rows:out,cols:Object.keys(map)}}
-// يقارن صفوف الملف بالطلاب الموجودين: جديد، تحديث، أو تجاهل
-function importPlan(rows,list,spec){const byNum=new Map(list.map(s=>[String(s.number),s])),byName=new Map();
+// عدد محاولات كل طالب (لمعرفة من له نتائج)؛ null إن تعذّر
+async function attemptCounts(){try{const r=await API.attemptCounts();const m=new Map();for(const a of r||[])m.set(a.student_id,(m.get(a.student_id)||0)+1);return m}catch(e){return null}}
+const nAtt=(cnt,s)=>cnt?cnt.get(s.id)||0:0;
+// من نُبقي من الطلاب المتشابهين بالاسم: من له محاولات، ثم من له رقم واتساب، ثم الاختصاص نفسه، ثم الأقدم
+function rankKeep(arr,cnt,spec){return[...arr].sort((a,b)=>nAtt(cnt,b)-nAtt(cnt,a)||(!!b.phone-!!a.phone)||((b.specialty===spec)-(a.specialty===spec))||String(a.created_at||'').localeCompare(String(b.created_at||''))||(+a.number||0)-(+b.number||0))}
+function dupGroups(list){const g=new Map();for(const s of list){const k=nn(s.full_name);if(k)g.set(k,(g.get(k)||[]).concat(s))}return[...g.values()].filter(x=>x.length>1)}
+const candLabel=(s,cnt)=>`رقم ${s.number}${s.specialty?' · '+s.specialty:''}${s.governorate?' · '+s.governorate:''}${cnt?` · ${nAtt(cnt,s)?'له '+nAtt(cnt,s)+' محاولة':'بلا نتائج'}`:''}`;
+// يقارن صفوف الملف بالطلاب الموجودين: جديد، تحديث، أو تجاهل. choice: لكل صف اسمه مكرر في المنصة، id الطالب المختار أو all أو skip
+function importPlan(rows,list,spec,cnt,choice){choice=choice||{};const byNum=new Map(list.map(s=>[String(s.number),s])),byName=new Map();
   for(const s of list){const k=nn(s.full_name);byName.set(k,(byName.get(k)||[]).concat(s))}
   let n=Math.max(1000,...list.map(s=>+s.number||0));const seen=new Set(),plan=[];
-  for(const r of rows){const k=nn(r.name),P=storePhone(r.phone),Q=storePhone(r.parent);const it={r,ph:P,pp:Q};
-    if(seen.has(k)){it.st='dup';plan.push(it);continue}seen.add(k);
-    let old=r.number&&byNum.get(r.number);if(!old){const m=byName.get(k)||[];if(m.length>1){it.st='amb';plan.push(it);continue}old=m[0]}
-    if(old){it.st='upd';it.s={...old,phone:P.v||old.phone||'',parent_phone:Q.v||old.parent_phone||'',governorate:r.gov||old.governorate||'',grade:r.grade||old.grade||'',specialty:r.spec||old.specialty||''};
-      it.chg=['phone','parent_phone','governorate','grade','specialty'].some(f=>(it.s[f]||'')!==(old[f]||''))}
-    else{it.st='new';it.s={id:uuid(),full_name:r.name,number:r.number&&!byNum.has(r.number)?r.number:String(++n),pin:r.pin||newPin(),specialty:r.spec||spec||'',grade:r.grade,governorate:r.gov,phone:P.v,parent_phone:Q.v,notes:'',active:true}}
-    plan.push(it)}
+  const upd=(old,r,P,Q)=>({...old,phone:P.v||old.phone||'',parent_phone:Q.v||old.parent_phone||'',governorate:r.gov||old.governorate||'',grade:r.grade||old.grade||'',specialty:r.spec||old.specialty||''});
+  const changed=(a,b)=>['phone','parent_phone','governorate','grade','specialty'].some(f=>(a[f]||'')!==(b[f]||''));
+  rows.forEach((r,i)=>{const k=nn(r.name),P=storePhone(r.phone),Q=storePhone(r.parent);const it={i,r,ph:P,pp:Q,ss:[]};
+    if(seen.has(k)){it.st='dup';plan.push(it);return}seen.add(k);
+    let olds=[];const bn=r.number&&byNum.get(r.number);
+    if(bn)olds=[bn];else{const m=byName.get(k)||[];if(m.length>1){it.cands=rankKeep(m,cnt,r.spec||spec);const c=choice[i]||it.cands[0].id;it.pick=c;
+        if(c==='skip'){it.st='skip';plan.push(it);return}olds=c==='all'?m:m.filter(s=>s.id===c);if(!olds.length)olds=[it.cands[0]];it.amb=true}else olds=m}
+    if(olds.length){it.st='upd';it.ss=olds.map(o=>upd(o,r,P,Q));it.chg=it.ss.some((x,j)=>changed(x,olds[j]));it.ss=it.ss.filter((x,j)=>changed(x,olds[j]));it.s=olds[0]}
+    else{it.st='new';it.ss=[{id:uuid(),full_name:r.name,number:r.number&&!byNum.has(r.number)?r.number:String(++n),pin:r.pin||newPin(),specialty:r.spec||spec||'',grade:r.grade,governorate:r.gov,phone:P.v,parent_phone:Q.v,notes:'',active:true}]}
+    plan.push(it)});
   return plan}
 function importExcel(list,specDefault){
   const body=`<p class="muted" style="margin-top:0">اختر ملف Excel (xlsx) فيه عمود لاسم الطالب، ومعه ما تشاء من: رقم موبايل الطالب، رقم ولي الأمر، المحافظة، الصف، الاختصاص. الأعمدة بأي ترتيب، وتُعرف من عناوينها في الصف الأول.<br>الطالب الموجود (بالاسم نفسه) تُحدَّث أرقامه وبياناته، والطالب غير الموجود يُضاف برقم ورمز سري جديدين.</p>
@@ -1066,26 +1077,49 @@ function importExcel(list,specDefault){
     <div class="row" style="margin-top:8px"><label class="fld" style="margin:0;max-width:240px"><span>اختصاص الطلاب الجدد إن لم يكن في الملف</span><select id="xs">${specList().map(x=>`<option ${x===specDefault?'selected':''}>${esc(x)}</option>`).join('')}</select></label>
     <label class="chk"><input type="checkbox" id="xn" checked> أضف الطلاب غير الموجودين</label></div>
     <div id="xp" style="margin-top:10px"></div>`;
-  let rows=null;
+  let rows=null,cnt=null;const choice={};
+  const plan=m=>importPlan(rows,list,$('#xs',m).value,cnt,choice);
   const paint=m=>{const box=$('#xp',m);if(!rows){box.innerHTML='';return}
-    const plan=importPlan(rows,list,$('#xs',m).value),addNew=$('#xn',m).checked,c=k=>plan.filter(p=>p.st===k).length;
-    const L={new:addNew?'جديد':'جديد (لن يُضاف)',upd:'تحديث',dup:'مكرر في الملف',amb:'اسم مكرر في المنصة'};
+    const P=plan(m),addNew=$('#xn',m).checked,c=k=>P.filter(p=>p.st===k).length,amb=P.filter(p=>p.cands).length;
+    const L={new:addNew?'جديد':'جديد (لن يُضاف)',upd:'تحديث',dup:'مكرر في الملف',skip:'لن يُحدَّث'};
     const ph=(x,raw)=>x.bad?`<span style="color:var(--red,#b3261e)">${esc(raw)} ✗</span>`:x.v?`<span class="ltr">${esc(x.v)}</span>`:'<span class="muted">—</span>';
-    const bad=plan.filter(p=>p.ph.bad||p.pp.bad).length;
-    box.innerHTML=`<div class="note small">في الملف ${plan.length} طالباً: <b>جديد ${c('new')}</b> · <b>تحديث ${c('upd')}</b>${c('upd')?` (يتغيّر منهم ${plan.filter(p=>p.chg).length})`:''}${c('dup')+c('amb')?` · <b>لن يُحفظ ${c('dup')+c('amb')}</b>`:''}${bad?` · أرقام غير صالحة ${bad} (لن تُحفظ)`:''}</div>
-      <div class="tw" style="max-height:46vh;overflow:auto"><table class="tbl"><tr><th>#</th><th>الاسم</th><th>الحالة</th><th>موبايل الطالب</th><th>ولي الأمر</th><th>المحافظة</th></tr>${plan.map((p,i)=>`<tr${p.st==='dup'||p.st==='amb'||p.st==='new'&&!addNew?' style="opacity:.5"':''}><td class="n">${i+1}</td><td>${esc(p.r.name)}${p.st==='upd'&&p.s.full_name!==p.r.name?`<div class="muted small">في المنصة: ${esc(p.s.full_name)}</div>`:''}</td><td>${L[p.st]}${p.st==='upd'&&!p.chg?' <span class="muted small">(لا تغيير)</span>':''}</td><td>${ph(p.ph,p.r.phone)}</td><td>${ph(p.pp,p.r.parent)}</td><td>${p.r.gov?esc(p.r.gov):p.r.govRaw?`<span style="color:var(--red,#b3261e)">${esc(p.r.govRaw)} ✗</span>`:'<span class="muted">—</span>'}</td></tr>`).join('')}</table></div>`};
+    const bad=P.filter(p=>p.ph.bad||p.pp.bad).length;
+    const st=p=>p.cands?`<div class="small" style="color:var(--gold-d,#8a6420)">في المنصة ${p.cands.length} طلاب بهذا الاسم. حدّث:</div><select data-ci="${p.i}" style="max-width:260px">${p.cands.map(s=>`<option value="${s.id}" ${p.pick===s.id?'selected':''}>${esc(candLabel(s,cnt))}</option>`).join('')}<option value="all" ${p.pick==='all'?'selected':''}>كلهم (${p.cands.length})</option><option value="skip" ${p.pick==='skip'?'selected':''}>لا تحدّث أحداً</option></select>`
+      :L[p.st]+(p.st==='upd'&&!p.chg?' <span class="muted small">(لا تغيير)</span>':'');
+    box.innerHTML=`<div class="note small">في الملف ${P.length} طالباً: <b>جديد ${c('new')}</b> · <b>تحديث ${c('upd')}</b>${c('upd')?` (يتغيّر ${P.filter(p=>p.st==='upd').reduce((t,p)=>t+p.ss.length,0)} طالباً في المنصة)`:''}${c('dup')+c('skip')?` · <b>لن يُحفظ ${c('dup')+c('skip')}</b>`:''}${bad?` · أرقام غير صالحة ${bad} (لن تُحفظ)`:''}</div>
+      ${amb?`<div class="note small">${amb} من الأسماء موجودة في المنصة أكثر من مرة. اخترتُ لكل اسم الطالب الذي له نتائج، أو الأقدم إن لم تكن له نتائج، ويمكنك تغيير الاختيار.${cnt?'':' تعذّرت قراءة النتائج الآن، فتحقّق من اختيارك.'} لحذف المكرر بلا نتائج استعمل زرّ «🧹 الطلاب المكررون» في صفحة الطلاب.</div>`:''}
+      <div class="tw" style="max-height:46vh;overflow:auto"><table class="tbl"><tr><th>#</th><th>الاسم</th><th>الحالة</th><th>موبايل الطالب</th><th>ولي الأمر</th><th>المحافظة</th></tr>${P.map((p,i)=>`<tr${p.st==='dup'||p.st==='skip'||p.st==='new'&&!addNew?' style="opacity:.5"':''}><td class="n">${i+1}</td><td>${esc(p.r.name)}${p.st==='upd'&&!p.cands&&p.s.full_name!==p.r.name?`<div class="muted small">في المنصة: ${esc(p.s.full_name)}</div>`:''}</td><td>${st(p)}</td><td>${ph(p.ph,p.r.phone)}</td><td>${ph(p.pp,p.r.parent)}</td><td>${p.r.gov?esc(p.r.gov):p.r.govRaw?`<span style="color:var(--red,#b3261e)">${esc(p.r.govRaw)} ✗</span>`:'<span class="muted">—</span>'}</td></tr>`).join('')}</table></div>`};
   modal({title:'📥 استيراد الطلاب من ملف Excel',wide:true,body,noFocus:true,
-    onOpen:m=>{$('#xf',m).onchange=async e=>{const f=e.target.files[0];rows=null;paint(m);if(!f)return;
+    onOpen:m=>{$('#xf',m).onchange=async e=>{const f=e.target.files[0];rows=null;for(const k in choice)delete choice[k];paint(m);if(!f)return;
         try{const r=sheetRows(await readSheet(f));if(r.err){$('#xp',m).innerHTML=`<div class="note" style="color:var(--red,#b3261e)">${esc(r.err)}</div>`;return}
-          if(!r.rows.length){$('#xp',m).innerHTML='<div class="note">لا طلاب في الملف.</div>';return}rows=r.rows;paint(m)}
+          if(!r.rows.length){$('#xp',m).innerHTML='<div class="note">لا طلاب في الملف.</div>';return}
+          if(cnt===null)cnt=await attemptCounts();rows=r.rows;paint(m)}
         catch(err){$('#xp',m).innerHTML=`<div class="note" style="color:var(--red,#b3261e)">${esc(errMsg(err))}</div>`}};
+      $('#xp',m).addEventListener('change',e=>{const sel=e.target.closest('[data-ci]');if(sel){choice[sel.dataset.ci]=sel.value;paint(m)}});
       $('#xs',m).onchange=()=>paint(m);$('#xn',m).onchange=()=>paint(m)},
     buttons:[{label:'💾 حفظ في المنصة',cls:'pri',onClick:async m=>{if(!rows){toast('اختر ملف Excel أولاً','err');return false}
-        const plan=importPlan(rows,list,$('#xs',m).value),addNew=$('#xn',m).checked;
-        const out=plan.filter(p=>p.st==='new'&&addNew||p.st==='upd'&&p.chg).map(p=>{const s={...p.s};delete s.created_at;return withPhone(s)});
+        const P=plan(m),addNew=$('#xn',m).checked;const seenId=new Set();
+        const out=P.filter(p=>p.st==='new'&&addNew||p.st==='upd').flatMap(p=>p.ss).filter(s=>!seenId.has(s.id)&&seenId.add(s.id)).map(x=>{const s={...x};delete s.created_at;return withPhone(s)});
         if(!out.length){toast('لا تغييرات لحفظها');return false}
-        await API.saveStudents(out);const nw=plan.filter(p=>p.st==='new'&&addNew).length;
+        await API.saveStudents(out);const nw=P.filter(p=>p.st==='new'&&addNew).length;
         toast(`حُفظ ✓ جديد: ${nw} · تحديث: ${out.length-nw}`);studentsView()}},{label:'إلغاء'}]})}
+// الطلاب المكررون بالاسم: يُحذف منهم من لا نتائج له فقط، بعد اختيار من يبقى
+async function dupTool(list){const groups=dupGroups(list);if(!groups.length){toast('لا طلاب مكررين بالاسم ✓');return}
+  const cnt=await attemptCounts();if(!cnt){toast('تعذّرت معرفة نتائج الطلاب، فلن أحذف شيئاً','err');return}
+  const keep={};groups.forEach((g,i)=>{keep[i]=rankKeep(g,cnt,'')[0].id});
+  const row=(g,i)=>g.map(s=>{const a=nAtt(cnt,s);return`<tr><td><input type="radio" name="kg${i}" value="${s.id}" ${keep[i]===s.id?'checked':''} aria-label="أبقِ ${esc(s.full_name)} رقم ${esc(s.number)}"></td><td>${esc(s.full_name)}</td><td class="ltr">${esc(s.number)}</td><td class="ltr">${esc(s.pin)}</td><td>${esc(s.specialty||'')}</td><td>${esc(s.governorate||'')}</td><td class="ltr small">${esc(s.phone||'')}</td><td>${a?`<b>${a}</b> <span class="badge">له نتائج</span>`:'0'}</td><td class="small">${esc(s.created_at?new Date(s.created_at).toLocaleDateString(LOC):'')}</td></tr>`}).join('');
+  const plan=m=>groups.flatMap((g,i)=>{const k=(m.querySelector(`input[name="kg${i}"]:checked`)||{}).value||keep[i];return g.filter(s=>s.id!==k&&!nAtt(cnt,s))});
+  const sum=m=>{const d=plan(m),kept=groups.reduce((a,g)=>a+g.length,0)-groups.length-d.length;$('#dgN',m).textContent=`سيُحذف ${d.length} طالباً بلا نتائج${kept?`، ويبقى ${kept} مكرراً لأن لهم نتائج`:''}.`};
+  modal({title:'🧹 الطلاب المكررون بالاسم',wide:true,noFocus:true,
+    body:`<p class="muted" style="margin-top:0">في المنصة ${groups.length} اسماً مكرراً. اختر في كل مجموعة الطالب الذي يبقى (اخترتُ من له نتائج، أو الأقدم). يُحذف الباقون فقط إن لم تكن لهم أي محاولة. إن كنت أرسلت لطالب بطاقته، فأبقِ الرقم الذي أرسلته له.</p>
+      <div class="tw" style="max-height:50vh;overflow:auto"><table class="tbl"><tr><th>يبقى</th><th>الاسم</th><th>الرقم</th><th>الرمز</th><th>الاختصاص</th><th>المحافظة</th><th>واتساب</th><th>المحاولات</th><th>أضيف في</th></tr>${groups.map((g,i)=>row(g,i)+`<tr><td colspan="9" style="padding:0;border-bottom:2px solid var(--gold,#b9862c)"></td></tr>`).join('')}</table></div>
+      <div class="note small" id="dgN"></div>`,
+    onOpen:m=>{m.addEventListener('change',()=>sum(m));sum(m)},
+    buttons:[{label:'🗑️ حذف المكررين بلا نتائج',cls:'danger solid',onClick:async m=>{const d=plan(m);if(!d.length){toast('لا أحد للحذف');return false}
+        if(!await confirmBox(`حذف ${d.length} طالباً مكرراً ليست لهم أي محاولة؟<br><span class="small">${d.map(s=>esc(s.full_name)+' ('+esc(s.number)+')').join('، ')}</span><br>لا يمكن التراجع.`,'حذف','danger solid'))return false;
+        const fresh=await attemptCounts();if(!fresh){toast('تعذّر التحقق من النتائج، لم أحذف شيئاً','err');return false}
+        let n=0,skip=0;for(const s of d){if(fresh.get(s.id)){skip++;continue}try{await cleanupFolders(await API.folders(null,s.id,null))}catch(e){}await API.deleteStudent(s.id);n++}
+        toast(`حُذف ${n} طالباً مكرراً ✓${skip?` · تُرك ${skip} لأن لهم نتائج الآن`:''}`);studentsView()}},{label:'إغلاق'}]})}
 
 function waCellP(s){const l=waLinkP(s);return l?` <a class="wa wa-p" href="${esc(l)}" target="_blank" rel="noopener" title="إرسال البطاقة إلى ولي الأمر عبر واتساب" aria-label="واتساب ولي أمر ${esc(s.full_name)}">${WA_SVG}</a><span class="small muted">ولي الأمر</span>`:''}
 
